@@ -1,0 +1,1503 @@
+<!DOCTYPE html>
+<html lang="zh">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#0d0d1a">
+  <title>账户数据监控</title>
+  <style>
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    :root {
+      --bg: #0d0d1a;
+      --border: rgba(255, 255, 255, 0.09);
+      --accent: #6c63ff;
+      --green: #48cfad;
+      --warn: #ff5f5f;
+      --text: #e0e0f0;
+      --muted: #7070a0;
+      --radius: 16px;
+      --safe-t: env(safe-area-inset-top, 0px);
+      --safe-b: env(safe-area-inset-bottom, 0px);
+    }
+
+    html {
+      height: 100%;
+    }
+
+    body {
+      font-family: -apple-system, 'PingFang SC', 'Helvetica Neue', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100%;
+      max-width: 600px;
+      margin: 0 auto;
+      padding: calc(var(--safe-t) + 4px) 12px calc(var(--safe-b) + 60px);
+      -webkit-tap-highlight-color: transparent;
+      border-left: 1px solid rgba(255, 255, 255, 0.02);
+      border-right: 1px solid rgba(255, 255, 255, 0.02);
+    }
+
+    /* ── Header ── */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 5px;
+      padding: 4px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .h-left h1 {
+      font-size: 16px;
+      font-weight: 700;
+      white-space: nowrap;
+      color: var(--text);
+    }
+
+    .h-center {
+      flex: 1;
+      position: relative;
+      max-width: 180px;
+    }
+
+    .h-right {
+      flex-shrink: 0;
+    }
+
+    #global-search {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 7px 30px 7px 28px;
+      color: #fff;
+      font-size: 13px;
+      outline: none;
+    }
+
+    #global-search:focus {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: var(--accent);
+    }
+
+    .search-ico-svg {
+      position: absolute;
+      left: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 14px;
+      height: 14px;
+      fill: var(--muted);
+      opacity: 0.5;
+      pointer-events: none;
+    }
+
+    .search-clear {
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 16px;
+      height: 16px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      color: var(--muted);
+      opacity: 0.6;
+    }
+
+    .search-clear:hover {
+      opacity: 1;
+      color: var(--warn);
+    }
+
+    .badge {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--muted);
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 3px 8px;
+    }
+
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--green);
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+
+      0%,
+      100% {
+        opacity: 1
+      }
+
+      50% {
+        opacity: 0.3
+      }
+    }
+
+    /* ── Account List ── */
+    .tabs-wrap {
+      margin: 0 0 8px;
+      padding: 0;
+    }
+
+    .tabs-wrap::-webkit-scrollbar {
+      display: none;
+    }
+
+    .tabs {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      width: 100%;
+      padding-bottom: 2px;
+    }
+
+    .account-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: min(48vh, 420px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      padding-right: 2px;
+      scrollbar-width: thin;
+      opacity: 1;
+      transform: translateY(0);
+      transition: max-height 0.28s ease, opacity 0.2s ease, transform 0.24s ease, margin-top 0.24s ease;
+    }
+
+    .account-list.collapsed {
+      max-height: 0;
+      opacity: 0;
+      transform: translateY(-6px);
+      margin-top: -6px;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+
+    .account-list::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    .account-list::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.18);
+      border-radius: 999px;
+    }
+
+    .tab {
+
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 12px;
+      border: 1.5px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.18s;
+      font-family: inherit;
+      min-height: 36px;
+      text-align: left;
+    }
+
+
+    .tab:active {
+      transform: scale(0.95);
+    }
+
+    .tab.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    /* ── Data Grid ── */
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    @media (min-width: 480px) {
+      .grid {
+        grid-template-columns: repeat(3, 1fr);
+      }
+    }
+
+    @media (min-width: 768px) {
+      body {
+        padding: 5px 24px 88px;
+      }
+
+      .grid {
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+      }
+
+      header h1 {
+        font-size: 18px;
+      }
+    }
+
+    .card {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+      transition: border-color 0.2s;
+      overflow: hidden;
+      /* 防止内容撑开卡片 */
+    }
+
+    .card:active {
+      border-color: rgba(108, 99, 255, 0.45);
+    }
+
+    .label {
+      font-size: 10px;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+
+    .value {
+      font-size: 18px;
+      font-weight: 700;
+      line-height: 1.2;
+      color: var(--text);
+      letter-spacing: -0.5px;
+      word-break: break-all;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .value.green {
+      color: var(--green);
+    }
+
+    .card.wide {
+      grid-column: span 2;
+    }
+
+    .card.wide .value {
+      font-size: 13px;
+      color: var(--muted);
+      font-weight: 400;
+      letter-spacing: 0;
+    }
+
+    /* ── 持仓列表优化 ── */
+    .stocks-card {
+      margin: 8px 0 20px;
+      background: rgba(255, 255, 255, 0.03);
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      overflow: hidden;
+      /* 核心修复：防止内容撑开列表容器 */
+    }
+
+    .stock-item {
+      padding: 12px 15px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      min-width: 0;
+      /* 关键：允许 flex 子元素缩小以触发截断 */
+    }
+
+    .stock-item:last-child {
+      border-bottom: none;
+    }
+
+    .si-left {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .si-right {
+      text-align: right;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex-shrink: 0;
+      min-width: 100px;
+      /* 保证金额区域不被挤压 */
+    }
+
+    .si-name {
+      font-size: 14px;
+      font-weight: 600;
+      color: #fff;
+      white-space: nowrap;
+    }
+
+    .acct-code {
+      color: #fff;
+      font-weight: 700;
+    }
+
+    .acct-realname {
+      margin-left: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #8fb3ff;
+      opacity: 0.9;
+    }
+
+    .si-sub {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .si-id {
+      color: var(--accent);
+      font-family: monospace;
+    }
+
+    .si-total {
+      font-size: 15px;
+      font-weight: 700;
+      color: rgba(255, 255, 255, 0.95);
+    }
+
+    .si-details {
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.4);
+    }
+
+    .si-price {
+      color: var(--green);
+      margin-right: 8px;
+    }
+
+    .holding-table-head,
+    .holding-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1.5fr) minmax(72px, 0.7fr) minmax(88px, 0.9fr) minmax(86px, 0.85fr);
+      gap: 10px;
+      align-items: center;
+    }
+
+    .holding-table-head {
+      padding: 10px 15px 8px;
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.6);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    .holding-th {
+      font-weight: 600;
+      line-height: 1.25;
+    }
+
+    .holding-row {
+      width: 100%;
+    }
+
+    .holding-col {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .holding-col.right {
+      text-align: right;
+      align-items: flex-end;
+    }
+
+    .holding-main {
+      font-size: 14px;
+      font-weight: 600;
+      color: #fff;
+      line-height: 1.2;
+      word-break: break-word;
+    }
+
+    .holding-sub {
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.55);
+      line-height: 1.25;
+      word-break: break-word;
+    }
+
+    .holding-pl-main {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 28px;
+      padding: 0 10px;
+      border-radius: 10px;
+      background: rgba(72, 207, 173, 0.18);
+      color: var(--green);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .holding-pl-main.negative {
+      background: rgba(255, 95, 95, 0.16);
+      color: var(--warn);
+    }
+
+    .holding-pl-sub.negative,
+    .holding-sub.negative,
+    .holding-main.negative {
+      color: var(--warn);
+    }
+
+    .holding-pl-sub.positive,
+    .holding-sub.positive,
+    .holding-main.positive {
+      color: var(--green);
+    }
+
+    /* 手机端：压缩列距和字号 */
+    @media (max-width: 480px) {
+      .holding-table-head,
+      .holding-row {
+        grid-template-columns: minmax(0, 1.35fr) minmax(60px, 0.62fr) minmax(74px, 0.8fr) minmax(74px, 0.78fr);
+        gap: 8px;
+      }
+
+      .holding-table-head {
+        padding: 8px 12px 6px;
+        font-size: 10px;
+      }
+
+      .holding-main {
+        font-size: 13px;
+      }
+
+      .holding-sub {
+        font-size: 10px;
+      }
+
+      .holding-pl-main {
+        min-height: 24px;
+        font-size: 11px;
+        padding: 0 8px;
+      }
+    }
+
+    .section-title {
+      font-size: 14px;
+      color: rgba(255, 255, 255, 0.6);
+      margin: 15px 0 8px 5px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .section-title::before {
+      content: '';
+      width: 3px;
+      height: 14px;
+      background: var(--accent);
+      border-radius: 2px;
+    }
+
+    /* ── 底部栏 & 导航 ── */
+    .footer {
+      position: fixed;
+      bottom: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 100%;
+      max-width: 600px;
+      padding: 10px 16px calc(var(--safe-b) + 60px);
+      /* 留空给 nav */
+      background: rgba(13, 13, 26, 0.93);
+      backdrop-filter: blur(16px);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+      z-index: 100;
+    }
+
+    .footer button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      padding: 5px 12px;
+      border-radius: 20px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    /* Bottom Nav SPA */
+    .bottom-nav {
+      position: fixed;
+      bottom: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 100%;
+      max-width: 600px;
+      height: calc(var(--safe-b) + 55px);
+      background: rgba(13, 13, 26, 0.98);
+      backdrop-filter: blur(20px);
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      padding-bottom: var(--safe-b);
+      border-top: 1px solid var(--border);
+      z-index: 101;
+    }
+
+    .nav-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 10px;
+      font-weight: 500;
+      cursor: pointer;
+      flex: 1;
+      transition: color 0.2s;
+    }
+
+    .nav-item.active {
+      color: var(--accent);
+    }
+
+    .nav-item svg {
+      width: 20px;
+      height: 20px;
+      fill: currentColor;
+    }
+
+    /* 独立页面标题 */
+    .view-title {
+      font-size: 18px;
+      font-weight: 700;
+      margin: 10px 0 20px 5px;
+      color: #fff;
+      display: flex;
+      align-items: center;
+    }
+
+    .section-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent);
+      margin: 15px 0 8px 5px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .acct-name-header {
+      font-size: 13px;
+      color: var(--accent);
+      margin: 25px 0 10px 5px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .icon-inline {
+      width: 18px;
+      height: 18px;
+      vertical-align: middle;
+      fill: currentColor;
+      margin-right: 6px;
+      flex-shrink: 0;
+    }
+
+    .icon-title {
+      width: 22px;
+      height: 22px;
+      vertical-align: middle;
+      fill: currentColor;
+      margin-right: 8px;
+      flex-shrink: 0;
+    }
+
+    .empty-icon-svg {
+      width: 44px;
+      height: 44px;
+      fill: var(--muted);
+      opacity: 0.2;
+      margin-bottom: 15px;
+    }
+
+    .empty {
+      text-align: center;
+      padding: 100px 0;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 200px;
+    }
+
+    .status-warn {
+      margin-bottom: 12px;
+      border-radius: 12px;
+      padding: 10px;
+      border: 1px solid;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+    }
+
+    .acct-row {
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+
+    .acct-row:active {
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    /* 状态过滤标签 */
+    .filter-tags {
+      display: flex;
+      gap: 6px;
+      margin-left: auto;
+      background: rgba(255, 255, 255, 0.04);
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+
+    .f-tag {
+      padding: 4px 10px;
+      font-size: 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      color: var(--muted);
+      transition: all 0.2s;
+      font-weight: 500;
+    }
+
+    .f-tag.active {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .f-tag.err.active {
+      background: var(--warn);
+    }
+  </style>
+</head>
+
+<body>
+
+  <header id="main-header">
+    <div class="h-left">
+      <h1 onclick="switchView('acct')" style="display:flex; align-items:center; cursor:pointer;"><svg
+          style="width:18px; height:18px; fill:var(--accent); margin-right:6px;" viewBox="0 0 24 24">
+
+          <path
+            d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z" />
+        </svg>账户监控</h1>
+    </div>
+    <div class="h-center">
+      <svg class="search-ico-svg" viewBox="0 0 24 24">
+        <path
+          d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
+      </svg>
+      <input type="text" id="global-search" placeholder="搜索账户/股票代码/名称..." oninput="handleSearch()">
+      <div class="search-clear" id="search-clear" onclick="clearSearch()">
+        <svg style="width:12px; height:12px; fill:currentColor" viewBox="0 0 24 24">
+          <path
+            d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+        </svg>
+      </div>
+    </div>
+    <div class="h-right">
+      <div class="badge"><span class="dot"></span><span id="timer">60s</span></div>
+    </div>
+  </header>
+
+  <div class="tabs-wrap" id="tabs-container">
+    <div class="tabs" id="tabs"></div>
+  </div>
+
+  <div id="content">
+    <div class="empty">
+      <svg class="empty-icon-svg" style="animation: spin 2s linear infinite" viewBox="0 0 24 24">
+        <path d="M12 4V2C6.48 2 2 6.48 2 12h2c0-4.41 3.59-8 8-8zm0 16v2c5.52 0 10-4.48 10-10h-2c0 4.41-3.59 8-8 8z" />
+      </svg>
+      <style>
+        @keyframes spin {
+          from {
+            transform: rotate(0deg)
+          }
+
+          to {
+            transform: rotate(360deg)
+          }
+        }
+      </style>
+      <div class="empty-text">正在加载数据...</div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span id="update-time">初始化...</span>
+    <button onclick="fetchData()">刷新</button>
+  </div>
+
+  <nav class="bottom-nav">
+    <a class="nav-item active" onclick="switchView('acct', this)">
+      <svg viewBox="0 0 24 24">
+        <path
+          d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z" />
+      </svg>
+      账户
+    </a>
+    <a class="nav-item" onclick="switchView('ipo', this)">
+      <svg viewBox="0 0 24 24">
+        <path d="M5 13.18v4L12 21l7-3.82v-4L12 17l-7-3.82zM12 3L1 9l11 6 9-4.91V17h2V9L12 3z" />
+      </svg>
+      新股
+    </a>
+    <a class="nav-item" onclick="switchView('allot', this)">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 2l4.5 9H21l-7 11-1.5-8H8z" />
+      </svg>
+      中签
+    </a>
+    <a class="nav-item" onclick="switchView('stock', this)">
+
+      <svg viewBox="0 0 24 24">
+        <path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.09-4-4L2 15.66l1.5 1.50z" />
+      </svg>
+      持仓
+    </a>
+    <a class="nav-item" onclick="switchView('dark', this)">
+      <svg viewBox="0 0 24 24">
+        <path d="M20 15.31A8 8 0 0 1 8.69 4 9 9 0 1 0 20 15.31z" />
+      </svg>
+      暗盘
+    </a>
+    <a class="nav-item" onclick="switchView('coupon', this)">
+      <svg viewBox="0 0 24 24">
+        <path d="M20 12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-5v-2a2 2 0 1 0-4 0v2H6a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2 2 2 0 1 0 0-4 2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5v2a2 2 0 1 0 4 0V4h5a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2 2 2 0 1 0 0 4z" />
+      </svg>
+      优惠券
+    </a>
+  </nav>
+
+
+
+  <script>
+    let store = {}, current = 'all', currentView = 'acct', countdown = 60, searchQuery = '', ipoStatusFilter = 'all', accountListExpanded = false;
+
+
+    function getDisplayNameText(d, acct) {
+      const realAccount = d?.['账户编号'] || '';
+      const loginAccount = d?.['登录账号'] || d?.['账户'] || acct || '';
+      const account = realAccount || loginAccount;
+      const realName = (d?.['姓名'] || '').trim();
+      return realName ? `${account} (${realName})` : account;
+    }
+
+    function getDisplayName(d, acct) {
+      const realAccount = d?.['账户编号'] || '';
+      const loginAccount = d?.['登录账号'] || d?.['账户'] || acct || '';
+      const account = realAccount || loginAccount;
+      const realName = (d?.['姓名'] || '').trim();
+      if (!realName) return `<span class="acct-code">${account}</span>`;
+      return `<span class="acct-code">${account}</span><span class="acct-realname">(${realName})</span>`;
+    }
+
+    function getSearchText(d, acct) {
+      const realAccount = (d?.['账户编号'] || '').toLowerCase();
+      const loginAccount = (d?.['登录账号'] || d?.['账户'] || acct || '').toLowerCase();
+      const realName = (d?.['姓名'] || '').toLowerCase();
+      const displayName = getDisplayNameText(d, acct).toLowerCase();
+      return `${realAccount} ${loginAccount} ${realName} ${displayName}`;
+    }
+
+    function getMetric(d, key) {
+      const keyMap = {
+        '资产净值': ['投资组合总值', '资产净值'],
+        '可用现金': ['总现金结余', '可用现金'],
+        '昨日结存': ['昨日结存'],
+        '证券市值': ['证券市值'],
+        '支票及转账': ['支票及转账'],
+        '即日收支': ['即日收支', '即时收支'],
+      };
+      const candidates = keyMap[key] || [key];
+      for (const k of candidates) {
+        const v = d?.[k];
+        if (v !== undefined && v !== null && v !== '') return v;
+      }
+      return '';
+    }
+
+    function parseMoney(v) {
+      if (!v) return 0;
+      // 如果是明确的非数字占位符，返回 null，不参与数学计算
+      if (v.toString().includes('跳过') || v.toString().includes('未采集') || v.toString().includes('失败')) {
+        return null;
+      }
+      const s = v.toString().replace(/,/g, '');
+      const n = parseFloat(s);
+      return isNaN(n) ? null : n;
+    }
+    function formatMoney(n) {
+      if (n === null || n === undefined) return '--'; // 占位符显示
+      return n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    const FIELDS = [
+      { key: '资产净值', label: '投资组合总值', afterMatch: true },
+      { key: '可用现金', label: '总现金结余', afterMatch: true },
+    ];
+
+
+    async function fetchData() {
+      countdown = 60;
+      try {
+        const r = await fetch('/api/data');
+        const j = await r.json();
+        if (!j.success) return;
+        store = j.data || {};
+
+        const now = new Date();
+        const dateStr = now.toISOString().slice(0, 10);
+        const timeStr = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0') + ':' + now.getSeconds().toString().padStart(2, '0');
+        document.getElementById('update-time').innerHTML = `同步时间: <span style="color:var(--green)">${dateStr} ${timeStr}</span>`;
+
+        const accs = Object.keys(store).filter(a => a && a !== 'unknown').sort();
+        if (current !== 'all' && !accs.includes(current)) current = 'all';
+        
+        renderUI();
+      } catch (e) { }
+    }
+
+    function switchView(view, el) {
+      if (view === 'acct') {
+        current = 'all'; // 切换到账户页时默认进入概览汇总
+        accountListExpanded = false;
+      }
+      currentView = view;
+
+      document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
+      if (el) el.classList.add('active');
+      else document.querySelector(`.nav-item[onclick*="'${view}'"]`)?.classList.add('active');
+      renderUI();
+
+    }
+
+    function handleSearch() {
+      searchQuery = document.getElementById('global-search').value.toLowerCase();
+      document.getElementById('search-clear').style.display = searchQuery ? 'flex' : 'none';
+      renderUI();
+    }
+
+    function clearSearch() {
+      document.getElementById('global-search').value = '';
+      searchQuery = '';
+      document.getElementById('search-clear').style.display = 'none';
+      renderUI();
+    }
+
+    function setIpoFilter(val) {
+      ipoStatusFilter = val;
+      renderUI();
+    }
+
+    const ICONS = {
+      acct: '<svg class="icon-inline" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z"/></svg>',
+      ipo: '<svg class="icon-inline" viewBox="0 0 24 24"><path d="M5 13.18v4L12 21l7-3.82v-4L12 17l-7-3.82zM12 3L1 9l11 6 9-4.91V17h2V9L12 3z"/></svg>',
+      stock: '<svg class="icon-inline" viewBox="0 0 24 24"><path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.09-4-4L2 15.66l1.5 1.50z"/></svg>',
+      dark: '<svg class="icon-inline" viewBox="0 0 24 24"><path d="M20 15.31A8 8 0 0 1 8.69 4 9 9 0 1 0 20 15.31z"/></svg>',
+      coupon: '<svg class="icon-inline" viewBox="0 0 24 24"><path d="M20 12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-5v-2a2 2 0 1 0-4 0v2H6a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2 2 2 0 1 0 0-4 2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5v2a2 2 0 1 0 4 0V4h5a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2 2 2 0 1 0 0 4z"/></svg>'
+    };
+
+
+    function renderUI() {
+      const allAccs = Object.keys(store).filter(a => a && a !== 'unknown').sort();
+      const filteredAccs = allAccs.filter(a => {
+        if (!searchQuery) return true;
+        const d = store[a];
+        // 账户视图：按账户名过滤
+        if (currentView === 'acct') return getSearchText(d, a).includes(searchQuery);
+        // 概览视图（新股/持仓）：显示所有账户
+        return true;
+      });
+
+      // 控制顶部 Tab 显隐
+      document.getElementById('tabs-container').style.display = currentView === 'acct' ? 'block' : 'none';
+      document.getElementById('main-header').style.display = 'flex';
+
+      renderTabs(filteredAccs);
+
+      if (currentView === 'acct') renderAccountView(filteredAccs);
+      else if (currentView === 'ipo') renderAllIpoView(filteredAccs, '新股');
+      else if (currentView === 'allot') renderAllIpoView(filteredAccs, '中签');
+      else if (currentView === 'stock') renderAllHoldingsView(filteredAccs, '持仓', `${ICONS.stock} 全量持仓`, '暂无持仓');
+      else if (currentView === 'dark') renderAllHoldingsView(filteredAccs, '暗盘持仓', `${ICONS.dark} 暗盘持仓`, '暂无暗盘持仓');
+      else if (currentView === 'coupon') renderAllCouponsView(filteredAccs);
+
+
+    }
+
+
+    function renderTabs(accs) {
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const summaryTab = `<button class="tab${current === 'all' ? ' active' : ''}" onclick="toggleAccountList()">汇总概览 <span style="float:right; color:rgba(255,255,255,0.55)">${accountListExpanded ? '收起' : `展开 ${accs.length}`}</span></button>`;
+
+      const html = accs.map(a => {
+        const d = store[a];
+        const displayName = getDisplayName(d, a);
+        const isToday = d['采集时间'] && d['采集时间'].includes(todayStr);
+        const isFailed = d['数据状态'] && d['数据状态'].includes('失败');
+        const ipo = d['新股认购'] || {};
+        const ipoFail = Array.isArray(ipo) ? ipo.some(i => i['成功'] === false) : (ipo['成功'] === false && ipo['状态'] !== '未配置');
+
+        let indicator = '';
+        if (isToday && isFailed) indicator = '<span class="warn-dot"></span>';
+        else if (isToday && ipoFail) indicator = '<span class="warn-dot" style="background:#ffce54"></span>';
+        else if (isToday) indicator = '<span class="warn-dot" style="background:var(--green)"></span>';
+
+        const fade = !isToday ? ' style="opacity:0.6"' : '';
+        return `<button class="tab${a === current ? ' active' : ''}" onclick="sel('${a}')" ${fade}>${displayName}${indicator}</button>`;
+      }).join('');
+      document.getElementById('tabs').innerHTML = summaryTab + `<div class="account-list${accountListExpanded ? '' : ' collapsed'}">${html}</div>`;
+    }
+
+    function toggleAccountList() {
+      current = 'all';
+      accountListExpanded = !accountListExpanded;
+      renderUI();
+    }
+
+    function sel(a) {
+      current = a;
+      accountListExpanded = false;
+      renderUI();
+    }
+
+
+
+    // 账户详情视图
+    function renderAccountView(filteredAccs) {
+      const el = document.getElementById('content');
+
+      // 如果是汇总概览
+      if (current === 'all') {
+        if (!filteredAccs.length) {
+          el.innerHTML = `<div class="empty"><svg class="empty-icon-svg" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z"/></svg><div class="empty-text">未找到配置账户</div></div>`;
+          return;
+        }
+        const todayStr = new Date().toISOString().slice(0, 10);
+
+        // 优先统计今日；若今日无任何账户数据，则取最近有数据的日期
+        const allDates = filteredAccs
+          .map(a => store[a]['采集时间'])
+          .filter(t => t)
+          .map(t => t.slice(0, 10));
+        const todayHasData = allDates.some(d => d === todayStr);
+        let statsDate = todayStr;
+        if (!todayHasData) {
+          const sortedDates = [...new Set(allDates)].sort().reverse();
+          if (sortedDates.length) statsDate = sortedDates[0];
+        }
+        const isUsingToday = statsDate === todayStr;
+
+        const sumData = {};
+        let syncCount = 0;
+
+        FIELDS.forEach(f => {
+          let sum = 0;
+          let count = 0;
+          filteredAccs.forEach(a => {
+            const d = store[a];
+            if (d['采集时间'] && d['采集时间'].slice(0, 10) === statsDate) {
+              const val = parseMoney(d[f.key]);
+              if (val !== null) {
+                sum += val;
+                count++;
+              }
+              if (f.key === FIELDS[0].key) syncCount++; // 只记一次总数
+            }
+          });
+          sumData[f.key] = count > 0 ? formatMoney(sum) : '--';
+        });
+
+        const cards = FIELDS.map(f => `<div class="card"><div class="label">${f.label}</div><div class="value green">${sumData[f.key]}</div></div>`).join('');
+        const ranking = filteredAccs
+          .sort((a, b) => parseMoney(store[b]['资产净值']) - parseMoney(store[a]['资产净值']))
+          .map(a => {
+            const d = store[a];
+            const displayName = getDisplayName(d, a);
+            const isToday = d['采集时间'] && d['采集时间'].includes(todayStr);
+            const isFailed = d['数据状态'] && d['数据状态'].includes('⚠');
+
+            let statusLabel = '';
+            if (isFailed) statusLabel = ' <span style="font-size:10px; color:#ff5f5f">(采集失败)</span>';
+            else if (!isToday) statusLabel = ' <span style="font-size:10px; color:var(--warn)">(历史)</span>';
+
+            const dateColor = isFailed ? '#ff5f5f' : (isToday ? 'var(--green)' : 'var(--warn)');
+
+            const valAsset = getMetric(d, '资产净值') || '未采集';
+            const valCash = getMetric(d, '可用现金') || '未采集';
+
+
+            return `
+            <div class="stock-item acct-row" onclick="sel('${a}')" style="${(!isToday || isFailed) ? 'opacity:0.8' : ''}">
+                <div class="si-left">
+                    <div class="si-name">${displayName}${statusLabel}</div>
+                    <div class="si-sub">可用: ${valCash} <span style="margin-left:8px; color:${dateColor}; opacity:0.8">${d['采集时间'] || ''}</span></div>
+                </div>
+                <div class="si-right">
+                    <div class="si-total" style="color:${valAsset.includes('失败') ? '#ff5f5f' : (valAsset.includes('跳过') ? '#aaa' : 'rgba(255,255,255,0.95)')}">${valAsset}</div>
+
+                </div>
+            </div>`;
+          }).join('');
+
+        const statsDateLabel = isUsingToday
+          ? `<span style="font-size:11px; color:var(--muted)">统计今日</span>`
+          : `<span style="font-size:11px; color:var(--warn); font-weight:600">数据日期 ${statsDate}（今日暂无）</span>`;
+
+        el.innerHTML = `
+        <div class="view-title">
+            ${ICONS.acct} 资产大盘 &nbsp;${statsDateLabel}
+            <div style="margin-left:auto; font-size:11px; color:var(--muted)">已同步 ${syncCount}/${filteredAccs.length}</div>
+        </div>
+        <div class="grid">${cards}</div>
+        <div class="section-title">${ICONS.acct} 账户资产排行 (含历史)</div>
+        <div class="stocks-card">${ranking}</div>`;
+        return;
+      }
+
+      const isMatched = filteredAccs.some(a => a === current);
+
+      if (!current || !store[current] || (searchQuery && !isMatched)) {
+        el.innerHTML = `
+        <div class="empty">
+          <svg class="empty-icon-svg" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z"/></svg>
+          <div class="empty-text">未找到匹配账户</div>
+        </div>`;
+        return;
+      }
+      const d = store[current];
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const isToday = d['采集时间'] && d['采集时间'].includes(todayStr);
+      const isFailed = d['数据状态'] && d['数据状态'].includes('⚠');
+
+      let html = '';
+      if (isFailed) {
+        html = `<div class="status-warn" style="background:rgba(255,95,95,0.1); border-color:#ff5f5f; color:#ff5f5f"><svg style="width:16px; height:16px; fill:#ff5f5f" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg><span>${d['数据状态']} (${d['采集时间']})</span></div>`;
+      } else if (!isToday) {
+        html = `<div class="status-warn" style="background:rgba(255,206,84,0.1); border-color:#ffce54; color:#ffce54"><svg style="width:16px; height:16px; fill:#ffce54" viewBox="0 0 24 24"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></svg><span>注意：这是历史数据 (${d['采集时间']})</span></div>`;
+      }
+
+      const accountName = d['账户编号'] || d['登录账号'] || d['账户'] || current || '--';
+      const realName = (d['姓名'] || '').trim() || '--';
+      const cards = [
+        `<div class="card"><div class="label">账户信息</div><div class="value">${accountName}</div><div style="margin-top:6px; color:var(--muted); font-size:13px">姓名：${realName}</div></div>`,
+        ...FIELDS.map(f => {
+          const val = getMetric(d, f.key) || '未采集';
+          let colorClass = 'class="value"';
+          if (f.afterMatch && isToday && !isFailed && !val.toString().includes('已跳过')) {
+            colorClass = 'class="value green"';
+          } else if (val.toString().includes('失败')) {
+            colorClass = 'class="value" style="color:#ff5f5f"';
+          } else if (val.toString().includes('跳过')) {
+            colorClass = 'class="value" style="color:#aaa"';
+          }
+
+          return `<div class="card" ${(!isToday || (isToday && val.toString().includes('跳过'))) ? 'style="opacity:0.8"' : ''}><div class="label">${f.label}</div><div ${colorClass}>${val}</div></div>`;
+        })
+      ].join('');
+
+
+      html += `<div class="grid">${cards}</div><div class="section-title">${ICONS.ipo} 新股认购</div>${getIpoSnippet(d, '新股')}<div class="section-title">${ICONS.ipo} 中签记录</div>${getIpoSnippet(d, '中签')}<div class="section-title">${ICONS.stock} 证券持仓</div>${getStockSnippet(d)}<div class="section-title">${ICONS.coupon} 优惠券</div>${getCouponSnippet(d)}`;
+
+
+      el.innerHTML = html;
+      document.getElementById('update-time').textContent = '更新时间: ' + d['采集时间'];
+    }
+
+    // 新股 / 中签概览视图
+    function renderAllIpoView(accs, ipoViewType = '新股') {
+      const el = document.getElementById('content');
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const isAllotView = ipoViewType === '中签';
+      const pageTitle = isAllotView ? '中签概览 (汇总)' : '新股概览 (汇总)';
+      const emptyTitle = isAllotView ? '该状态下暂无中签账户' : '该状态下暂无新股账户';
+
+      const filteredByStatus = accs.filter(a => {
+        const d = store[a];
+        const isToday = d['采集时间'] && d['采集时间'].includes(todayStr);
+        const isFailed = d['数据状态'] && d['数据状态'].includes('失败');
+        const ipo = d['新股认购'] || {};
+        const ipoFail = Array.isArray(ipo) ? ipo.some(i => i['成功'] === false) : (ipo['成功'] === false && ipo['状态'] !== '未配置');
+
+        const targetList = isAllotView ? (d['中签记录'] || []) : (d['新股认购记录'] || []);
+        let stockMissing = false;
+        if (searchQuery) {
+          const sourceList = isAllotView
+            ? targetList
+            : [...(Array.isArray(ipo) ? ipo : (ipo['状态'] === '未配置' ? [] : [ipo])), ...targetList];
+          const hasStock = sourceList.some(s => (s['代码'] || '').toLowerCase().includes(searchQuery) || (s['名称'] || '').toLowerCase().includes(searchQuery));
+          stockMissing = !hasStock;
+        }
+        const abnormal = !isToday || isFailed || (!isAllotView && ipoFail) || stockMissing;
+
+        if (isAllotView) {
+          const hasWinning = targetList.some(item => !['0', '0.0', '0.00'].includes(((item['中签数量'] ?? item['数量'] ?? '0').toString().trim() || '0')));
+          const hasLosing = targetList.some(item => ['0', '0.0', '0.00'].includes(((item['中签数量'] ?? item['数量'] ?? '0').toString().trim() || '0')));
+          if (ipoStatusFilter === 'normal') return hasWinning;
+          if (ipoStatusFilter === 'err') return hasLosing;
+          return true;
+        }
+
+        if (ipoStatusFilter === 'err') return abnormal;
+        if (ipoStatusFilter === 'normal') return isToday && !abnormal;
+        return true;
+      });
+
+
+      if (!filteredByStatus.length) {
+        el.innerHTML = `
+        <div class="view-title">
+            ${ICONS.ipo} ${pageTitle}
+            <div class="filter-tags">
+                <div class="f-tag ${ipoStatusFilter === 'all' ? 'active' : ''}" onclick="setIpoFilter('all')">全部</div>
+                <div class="f-tag ${ipoStatusFilter === 'normal' ? 'active' : ''}" onclick="setIpoFilter('normal')">${isAllotView ? '中签' : '正常'}</div>
+                <div class="f-tag err ${ipoStatusFilter === 'err' ? 'active' : ''}" onclick="setIpoFilter('err')">${isAllotView ? '未中签' : '异常'}</div>
+            </div>
+        </div>
+        <div class="empty">
+
+          <svg class="empty-icon-svg" viewBox="0 0 24 24"><path d="M5 13.18v4L12 21l7-3.82v-4L12 17l-7-3.82zM12 3L1 9l11 6 9-4.91V17h2V9L12 3z"/></svg>
+          <div class="empty-text">${emptyTitle}</div>
+        </div>`;
+        return;
+      }
+
+      let html = `
+        <div class="view-title">
+            ${ICONS.ipo} ${pageTitle}
+            <div class="filter-tags">
+                <div class="f-tag ${ipoStatusFilter === 'all' ? 'active' : ''}" onclick="setIpoFilter('all')">全部</div>
+                <div class="f-tag ${ipoStatusFilter === 'normal' ? 'active' : ''}" onclick="setIpoFilter('normal')">${isAllotView ? '中签' : '正常'}</div>
+                <div class="f-tag err ${ipoStatusFilter === 'err' ? 'active' : ''}" onclick="setIpoFilter('err')">${isAllotView ? '未中签' : '异常'}</div>
+            </div>
+        </div>`;
+
+      html += filteredByStatus.map(a => {
+        const d = store[a];
+        const displayName = getDisplayName(d, a);
+        const isToday = d['采集时间'] && d['采集时间'].includes(todayStr);
+        const isFailed = d['数据状态'] && d['数据状态'].includes('⚠');
+
+        let statusLabel = '';
+        if (isFailed) statusLabel = ' <span style="font-size:10px; color:#ff5f5f">(采集失败)</span>';
+        else if (!isToday) statusLabel = ' <span style="font-size:10px; color:var(--warn)">(历史)</span>';
+
+        const dateColor = isFailed ? '#ff5f5f' : (isToday ? 'var(--green)' : 'var(--warn)');
+        return `<div class="acct-name-header" style="${isFailed ? 'opacity:0.6' : ''}">${ICONS.acct} ${displayName}${statusLabel} <span style="margin-left:auto; font-size:10px; font-weight:400; color:${dateColor}; opacity:0.8">${d['采集时间'] || ''}</span></div>${getIpoSnippet(d, ipoViewType)}`;
+      }).join('');
+      el.innerHTML = html;
+    }
+
+
+    // 全量持仓视图
+    function renderAllHoldingsView(accs, fieldName = '持仓', title = `${ICONS.stock} 全量持仓`, emptyText = '暂无持仓') {
+      const el = document.getElementById('content');
+      const todayStr = new Date().toISOString().slice(0, 10);
+      if (!accs.length) {
+        el.innerHTML = `
+            <div class="empty">
+              <svg class="empty-icon-svg" viewBox="0 0 24 24"><path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.09-4-4L2 15.66l1.5 1.50z"/></svg>
+              <div class="empty-text">${searchQuery ? '未找到匹配账户' : emptyText}</div>
+            </div>`;
+        return;
+      }
+      let html = `<div class="view-title">${title}</div>`;
+      html += accs.map(a => {
+        const d = store[a];
+        const displayName = getDisplayName(d, a);
+        const isToday = d['采集时间'] && d['采集时间'].includes(todayStr);
+        const isFailed = d['数据状态'] && d['数据状态'].includes('⚠');
+
+        let statusLabel = '';
+        if (isFailed) statusLabel = ' <span style="font-size:10px; color:#ff5f5f">(采集失败)</span>';
+        else if (!isToday) statusLabel = ' <span style="font-size:10px; color:var(--warn)">(历史)</span>';
+
+        const dateColor = isFailed ? '#ff5f5f' : (isToday ? 'var(--green)' : 'var(--warn)');
+
+        return `<div class="acct-name-header" style="${isFailed ? 'opacity:0.6' : ''}">${ICONS.acct} ${displayName}${statusLabel} <span style="margin-left:auto; font-size:10px; font-weight:400; color:${dateColor}; opacity:0.8">${d['采集时间'] || ''}</span></div>${getStockSnippet(d, fieldName, emptyText)}`;
+      }).join('');
+      el.innerHTML = html;
+    }
+
+
+    // 共享 UI 段：新股 / 中签卡片
+    function getIpoSnippet(d, ipoViewType = '新股') {
+      const ipo = d['新股认购'] || { 状态: '未配置', 成功: false };
+      const orderRecords = d['新股认购记录'] || [];
+      const allotRecords = d['中签记录'] || [];
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const isToday = d['采集时间'] && d['采集时间'].includes(todayStr);
+      const isFailed = d['数据状态'] && d['数据状态'].includes('⚠');
+      const fadeStyle = (!isToday || isFailed) ? 'opacity:0.6' : '';
+      const isAllotView = ipoViewType === '中签';
+      const autoList = Array.isArray(ipo) ? ipo : (ipo['状态'] === '未配置' ? [] : [ipo]);
+
+      const formatIpoCode = (raw) => {
+        const code = (raw || '').toString().trim();
+        if (!code || code === '未知') return '----';
+        if (/^[A-Za-z]+\s*:\s*/.test(code)) return code;
+        if (/^\d+$/.test(code)) return `HK: ${code}`;
+        return code;
+      };
+
+      const getStatusColor = (txt) => {
+        if (!txt) return '#aaa';
+        if (txt.includes('中签') || txt.includes('確認') || txt.includes('确认')) return 'var(--green)';
+        if (txt.includes('待')) return 'var(--accent)';
+        if (txt.includes('成功')) return '#ffce54';
+        return 'var(--warn)';
+      };
+
+      let list = [];
+      if (isAllotView) {
+        list = allotRecords.map(item => ({ ...item, _source: 'allot' }));
+        if (ipoStatusFilter === 'normal') {
+          list = list.filter(item => !['0', '0.0', '0.00'].includes(((item['中签数量'] ?? item['数量'] ?? '0').toString().trim() || '0')));
+        } else if (ipoStatusFilter === 'err') {
+          list = list.filter(item => ['0', '0.0', '0.00'].includes(((item['中签数量'] ?? item['数量'] ?? '0').toString().trim() || '0')));
+        }
+      } else {
+        list = [...orderRecords.map(item => ({ ...item, _source: 'record' }))];
+      }
+
+
+      if (searchQuery && !getSearchText(d).includes(searchQuery)) {
+        list = list.filter(item => ((item['代码'] || '').toLowerCase().includes(searchQuery) || (item['名称'] || '').toLowerCase().includes(searchQuery)));
+      }
+
+
+      if (!list.length) {
+        return `<div class="stocks-card" style="padding:20px; text-align:center; color:var(--muted); font-size:12px; ${fadeStyle}">${searchQuery ? '无匹配股票' : (isAllotView ? '暂无中签记录' : '暂无认购记录')}</div>`;
+      }
+
+      const items = list.map(item => {
+        const rawStatusText = (item['状态'] || '').toString().trim();
+        const qty = (item['数量'] ?? '0').toString().trim() || '0';
+        const subscribeQty = (item['认购数量'] ?? item['数量'] ?? '0').toString().trim() || '0';
+        const allotQty = (item['中签数量'] ?? item['数量'] ?? '0').toString().trim() || '0';
+        const isZeroAllot = isAllotView && ['0', '0.0', '0.00'].includes(allotQty);
+        const statusText = rawStatusText || (isAllotView ? (isZeroAllot ? '未中签' : '中签') : '未知');
+        const borderColor = getStatusColor(statusText);
+        const price = (item['价格'] || item['招股价'] || '0.00').toString();
+        const amount = (item['金额'] || item['总额'] || '0.00').toString();
+        const fee = (item['手续费'] || '0.00').toString();
+        const sourceBadge = isAllotView
+          ? `<span style="font-size:9px; background:${isZeroAllot ? 'var(--warn)' : 'var(--green)'}; color:#000; padding:1px 5px; border-radius:3px; margin-left:5px">${isZeroAllot ? '未中签' : '中签'}</span>`
+          : '<span style="font-size:9px; background:var(--accent); color:#000; padding:1px 5px; border-radius:3px; margin-left:5px">已有</span>';
+
+
+        const qtyLabel = isAllotView
+          ? `认购 ${subscribeQty} / ${isZeroAllot ? '未中签' : `中签 ${allotQty}`}`
+          : `数量 ${qty}`;
+
+        const rightTop = isAllotView ? (isZeroAllot ? '未中签' : `中签 ${allotQty}`) : amount;
+        const rightBottom = isAllotView
+          ? `<span class="si-price">@${price}</span><span style="margin:0 6px; opacity:0.3">|</span><span style="color:${getStatusColor(statusText)}">${isZeroAllot ? '未中签' : statusText}</span>`
+          : `<span style="color:${getStatusColor(statusText)}">${statusText}</span>${item._source === 'auto' ? `<span style="margin:0 6px; opacity:0.3">|</span><span class="si-price">@${price}</span><span style="margin:0 4px; opacity:0.3">|</span><span style="color:#ffce54">费:${fee}</span>` : ''}`;
+
+
+        return `
+          <div class="stock-item" style="border-left: 4px solid ${borderColor}; ${fadeStyle}">
+            <div class="si-left">
+              <div class="si-name"><span style="display:inline-block; max-width:calc(100% - 75px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:middle">${item['名称'] || '未知'}</span>${sourceBadge}</div>
+              <div class="si-sub">
+                <span class="si-id">${formatIpoCode(item['代码'])}</span>
+                <span style="margin-left:5px; color:#4fc1e9">${qtyLabel}</span>
+              </div>
+            </div>
+            <div class="si-right">
+              <div class="si-total" style="color: var(--text)">${rightTop}</div>
+              <div class="si-details">${rightBottom}</div>
+            </div>
+          </div>`;
+      }).join('');
+
+      return `<div class="stocks-card">${items}</div>`;
+    }
+
+
+
+    function renderAllCouponsView(accs) {
+      const el = document.getElementById('content');
+      const todayStr = new Date().toISOString().slice(0, 10);
+      if (!accs.length) {
+        el.innerHTML = `
+            <div class="empty">
+              <svg class="empty-icon-svg" viewBox="0 0 24 24"><path d="M20 12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-5v-2a2 2 0 1 0-4 0v2H6a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2 2 2 0 1 0 0-4 2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5v2a2 2 0 1 0 4 0V4h5a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2 2 2 0 1 0 0 4z"/></svg>
+              <div class="empty-text">${searchQuery ? '未找到匹配账户' : '暂无优惠券'}</div>
+            </div>`;
+        return;
+      }
+      let html = `<div class="view-title">${ICONS.coupon} 优惠券</div>`;
+      html += accs.map(a => {
+        const d = store[a];
+        const displayName = getDisplayName(d, a);
+        const isToday = d['采集时间'] && d['采集时间'].includes(todayStr);
+        const isFailed = d['数据状态'] && d['数据状态'].includes('⚠');
+
+        let statusLabel = '';
+        if (isFailed) statusLabel = ' <span style="font-size:10px; color:#ff5f5f">(采集失败)</span>';
+        else if (!isToday) statusLabel = ' <span style="font-size:10px; color:var(--warn)">(历史)</span>';
+
+        const dateColor = isFailed ? '#ff5f5f' : (isToday ? 'var(--green)' : 'var(--warn)');
+        return `<div class="acct-name-header" style="${isFailed ? 'opacity:0.6' : ''}">${ICONS.acct} ${displayName}${statusLabel} <span style="margin-left:auto; font-size:10px; font-weight:400; color:${dateColor}; opacity:0.8">${d['采集时间'] || ''}</span></div>${getCouponSnippet(d)}`;
+      }).join('');
+      el.innerHTML = html;
+    }
+
+    function getCouponSnippet(d, emptyText = '暂无优惠券') {
+      let list = Array.isArray(d['优惠券']) ? d['优惠券'] : [];
+      if (searchQuery && !getSearchText(d).includes(searchQuery)) {
+        list = list.filter(c => ((c['名称'] || '').toLowerCase().includes(searchQuery) || (c['有效期'] || '').toLowerCase().includes(searchQuery)));
+      }
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const isToday = d['采集时间'] && d['采集时间'].includes(todayStr);
+      const isFailed = d['数据状态'] && d['数据状态'].includes('⚠');
+      const fadeStyle = (!isToday || isFailed) ? 'opacity:0.6' : '';
+      if (!list.length) return `<div class="stocks-card" style="padding:20px; text-align:center; color:var(--muted); font-size:12px; ${fadeStyle}">${searchQuery ? '无匹配优惠券' : emptyText}</div>`;
+
+      const items = list.map(c => {
+        const title = (c['名称'] || '--').toString();
+        const validPeriod = (c['有效期'] || '--').toString();
+        return `
+          <div class="stock-item" style="border-left: 4px solid var(--accent); ${fadeStyle}">
+            <div class="si-left">
+              <div class="si-name" style="white-space:normal; line-height:1.35">${title}</div>
+              <div class="si-sub"><span class="si-id">有效期</span><span>${validPeriod}</span></div>
+            </div>
+            <div class="si-right">
+              <div class="si-total" style="font-size:12px; color:var(--accent)">可用</div>
+              <div class="si-details">电子优惠券</div>
+            </div>
+          </div>`;
+      }).join('');
+      return `<div class="stocks-card">${items}</div>`;
+    }
+
+    // 共享 UI 段：持仓卡片（支持搜索过滤）
+    function getStockSnippet(d, fieldName = '持仓', emptyText = '暂无持仓') {
+      let list = d[fieldName] || [];
+      if (searchQuery && !getSearchText(d).includes(searchQuery)) {
+        list = list.filter(s => (s['代码'] || '').toLowerCase().includes(searchQuery) || (s['名称'] || '').toLowerCase().includes(searchQuery));
+      }
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const isToday = d['采集时间'] && d['采集时间'].includes(todayStr);
+      const isFailed = d['数据状态'] && d['数据状态'].includes('⚠');
+      if (!list.length) return `<div class="stocks-card" style="padding:20px; text-align:center; color:var(--muted); font-size:12px; ${isFailed ? 'opacity:0.6' : ''}">${searchQuery ? '无匹配股票' : emptyText}</div>`;
+
+      const getTrendClass = (val) => {
+        const text = (val || '').toString().trim();
+        if (!text || text === '--') return '';
+        if (text.startsWith('-')) return 'negative';
+        if (text.startsWith('+')) return 'positive';
+        return '';
+      };
+
+      const items = list.map(s => {
+        const codeText = s['代码展示'] || `${s['市场'] || 'HK'}: ${s['代码'] || ''}`;
+        const plRate = s['盈亏比例'] || '--';
+        const plValue = s['盈亏'] || '--';
+        const plClass = getTrendClass(plRate) || getTrendClass(plValue);
+        return `
+        <div class="stock-item" ${(!isToday || isFailed) ? 'style="opacity:0.6"' : ''}>
+          <div class="holding-row">
+            <div class="holding-col">
+              <div class="holding-main">${s['名称'] || '--'}</div>
+              <div class="holding-sub"><span class="si-id">${codeText}</span></div>
+            </div>
+            <div class="holding-col right">
+              <div class="holding-main">${s['数量'] || '--'}</div>
+              <div class="holding-sub">${s['总额'] || '--'}</div>
+            </div>
+            <div class="holding-col right">
+              <div class="holding-main">${s['价格'] || '--'}</div>
+              <div class="holding-sub">${s['均价'] || '--'}</div>
+            </div>
+            <div class="holding-col right">
+              <div class="holding-pl-main ${plClass}">${plRate}</div>
+              <div class="holding-sub holding-pl-sub ${plClass}">${plValue}</div>
+            </div>
+          </div>
+        </div>`;
+      }).join('');
+      const head = `
+        <div class="holding-table-head" ${(!isToday || isFailed) ? 'style="opacity:0.6"' : ''}>
+          <div class="holding-th">名称</div>
+          <div class="holding-th" style="text-align:right;">数量<br>市值</div>
+          <div class="holding-th" style="text-align:right;">现价<br>平均价格</div>
+          <div class="holding-th" style="text-align:right;">P/L</div>
+        </div>`;
+      return `<div class="stocks-card">${head}${items}</div>`;
+    }
+
+
+
+    setInterval(() => {
+      document.getElementById('timer').textContent = `${--countdown}s`;
+      if (countdown <= 0) fetchData();
+    }, 1000);
+
+    fetchData();
+  </script>
+</body>
+
+</html>

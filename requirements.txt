@@ -1,0 +1,8 @@
+python-dotenv
+uiautomator2
+uiautodev
+requests
+flask
+adbutils
+schedule
+openpyxl

@@ -1,0 +1,1009 @@
+"""
+采集流程模块 - 账户数据采集编排
+"""
+
+import json
+import os
+import time
+import threading
+from collections import deque
+from datetime import datetime
+
+from config_store import (
+    acquire_device_for_task,
+    append_task_step,
+    defer_task_instance,
+    get_runtime_account,
+    list_task_instances_by_status,
+    mark_task_assigned,
+    mark_task_finished,
+    mark_task_running,
+    mark_task_saving_result,
+    requeue_task_instance,
+)
+
+from .config import (
+    logger,
+    global_login_lock,
+    parse_accounts,
+    parse_serials,
+    DEBUG_KEEP_ALIVE,
+    LOG_DIR,
+    MUMU_PATH,
+    USE_HTTP_MODE,
+)
+from .elements import PKG
+from .device import connect_emu, connect_direct
+from .login import login
+from .position import navigate_to_position, get_data
+from .data import save_data
+from .watcher import setup_watchers
+from .coupon import fetch_coupons
+from .ipo import fetch_ipo_orders, fetch_ipo_snapshot, subscribe_ipo, cancel_ipo_orders, parse_order_list
+
+# 登录锁超时：最多等待多少秒抢锁（超时则报错跳过，防止一个账户卡死拖垮所有线程）
+LOGIN_LOCK_TIMEOUT = int(os.getenv("LOGIN_LOCK_TIMEOUT", "300"))
+AUTO_RETRY_LIMITS = {
+    "device": max(int(os.getenv("TASK_AUTO_RETRY_DEVICE_LIMIT", "2")), 0),
+    "ui": max(int(os.getenv("TASK_AUTO_RETRY_UI_LIMIT", "1")), 0),
+    "report": max(int(os.getenv("TASK_AUTO_RETRY_REPORT_LIMIT", "2")), 0),
+    "unknown": max(int(os.getenv("TASK_AUTO_RETRY_UNKNOWN_LIMIT", "1")), 0),
+}
+
+
+def _emit_task_phase(phase_callback, step_name: str, status: str, payload: dict | None = None, error_message: str = ""):
+    if callable(phase_callback):
+        phase_callback(step_name, status, payload=payload, error_message=error_message)
+
+
+def _resolve_wait_seconds(cfg_flags: dict | None) -> float:
+    if not isinstance(cfg_flags, dict):
+        return 0.0
+    try:
+        return float(cfg_flags.get("wait_seconds") or 0)
+    except Exception:
+        return 0.0
+
+
+def _should_keep_alive(cfg_flags: dict | None) -> bool:
+    return DEBUG_KEEP_ALIVE or _resolve_wait_seconds(cfg_flags) < 0
+
+
+def _parse_task_context(task: dict) -> dict:
+    raw_context = task.get("context_json")
+    if isinstance(raw_context, dict):
+        return dict(raw_context)
+    try:
+        parsed = json.loads(raw_context or "{}")
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _classify_retry_category(error_message: str) -> str:
+    text = str(error_message or "").lower()
+    if any(keyword in text for keyword in ["password", "login", "otp", "2fa", "验证码"]):
+        return "login"
+    if any(keyword in text for keyword in ["not installed", "path", "module named", "环境", "缺少"]):
+        return "environment"
+    if any(keyword in text for keyword in ["device", "adb", "mumu", "serial", "uiautomator2"]):
+        return "device"
+    if any(keyword in text for keyword in ["xml", "element", "ui", "页面", "控件", "识别"]):
+        return "ui"
+    if any(keyword in text for keyword in ["data", "save", "report", "api", "db", "result"]):
+        return "report"
+    return "unknown"
+
+
+def _resolve_auto_retry_state(task: dict, error_message: str) -> tuple[bool, str, int, int]:
+    category = _classify_retry_category(error_message)
+    limit = AUTO_RETRY_LIMITS.get(category, 0)
+    if category in {"login", "environment"} or limit <= 0:
+        return False, category, 0, limit
+
+    context = _parse_task_context(task)
+    auto_retry = context.get("auto_retry") if isinstance(context.get("auto_retry"), dict) else {}
+    count = int(auto_retry.get("count") or 0)
+    return count < limit, category, count, limit
+
+
+def collect_account(
+    d,
+    username: str,
+    password: str,
+    real_name: str = "",
+    ipo_tasks: list = None,
+    cfg_flags: dict = None,
+    phase_callback=None,
+):
+    """在已连接的设备上采集单个账户数据，并根据配置执行任务。"""
+    account_label = real_name or username
+    wait_seconds = _resolve_wait_seconds(cfg_flags)
+    logger.info("[采集] === 账户 %s ===", account_label)
+    # 1. 锁外操作：确保 App 处于关闭状态，防止在等待锁时停留登录页干扰系统
+    d.app_stop(PKG)
+
+    # 2. [已注释] 独占保护：暂时允许同时登录
+    # logger.info("[并发保护] 正在申请登录独占权（最多等待 %ds）...", LOGIN_LOCK_TIMEOUT)
+    # acquired = global_login_lock.acquire(timeout=LOGIN_LOCK_TIMEOUT)
+    # if not acquired:
+    #     raise RuntimeError(
+    #         f"[并发保护] 等待登录锁超时（>{LOGIN_LOCK_TIMEOUT}s），"
+    #         f"可能有其他账户卡死，账户 {username} 本轮跳过。"
+    #     )
+    # try:
+    #     from .device import start_app
+    #     start_app(d)
+    #     login(d, username, password)
+    #     logger.info("[并发保护] 登录成功，已释放独占锁。")
+    # finally:
+    #     global_login_lock.release()
+
+    from .device import start_app
+    app_ready = start_app(d)
+    if not app_ready:
+        logger.info("[采集] 检测到 App 为本次新安装，按要求结束当前账户后续流程")
+        return {
+            "账户": username,
+            "登录账号": username,
+            "账户编号": username,
+            "姓名": real_name,
+            "展示名称": f"{real_name} {username}".strip() if real_name else username,
+            "采集时间": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "数据状态": "已安装 App，停止后续流程"
+        }
+    _emit_task_phase(phase_callback, "task_login_started", "running", {"account": username})
+    login(d, username, password)
+
+    # 登入成功后才开启弹窗守卫（Watcher），避免干扰验证码输入和确认按钮
+    setup_watchers(d)
+    _emit_task_phase(phase_callback, "task_login_completed", "success", {"account": username})
+    
+    # 解析最终流程开关（账户配置优先于全局 .env）
+    def resolve(key, env_var):
+        val = cfg_flags.get(key) if cfg_flags else None
+        if val is not None: return val
+        s = os.getenv(env_var, "false").lower()
+        return s in ["1", "true"]
+
+    def resolve_cancel(key, env_var):
+        val = cfg_flags.get(key) if cfg_flags else None
+        if val is not None: return val
+        s = os.getenv(env_var, "").replace("，", ",").lower()
+        if not s or s in ["0", "false"]: return None
+        return [x.strip() for x in s.split(",") if x.strip()]
+
+    cancel_targets = resolve_cancel("cancel_ipo", "ENABLE_CANCEL_IPO")
+    do_cancel = bool(cancel_targets)
+    do_coupon = resolve("fetch_coupon", "ENABLE_FETCH_COUPON")
+    do_pos = resolve("get_position", "ENABLE_GET_POSITION")
+    do_fetch = resolve("fetch_ipo", "ENABLE_FETCH_IPO")
+    do_sub = resolve("subscribe_ipo", "ENABLE_SUBSCRIBE_IPO")
+    forced_cancel_targets = []
+
+    def normalize_qty(value):
+        s = str(value or "").replace(",", "").strip().lower()
+        return s if s.isdigit() else None
+
+    def parse_money(value) -> float:
+        s = str(value or "0").replace(",", "").replace("$", "").strip()
+        try:
+            return float(s) if s else 0.0
+        except Exception:
+            return 0.0
+
+    def is_inactive_ipo_status(status_text: str) -> bool:
+        status_text = str(status_text or "").strip()
+        return any(flag in status_text for flag in ["已取消", "取消", "撤回", "失败"])
+
+    def calc_reserved_cash(orders: list) -> tuple[float, int]:
+        reserved = 0.0
+        count = 0
+        for order in orders or []:
+            status_text = str(order.get("状态", "")).strip()
+            if is_inactive_ipo_status(status_text) or "成功申请" in status_text:
+                continue
+            amount = parse_money(order.get("总额"))
+            if amount <= 0:
+                continue
+            reserved += amount * 0.1 + 88
+            count += 1
+        return reserved, count
+
+    # 强制逻辑：如果有申购任务，必须采集仓底（为了拿可用现金）
+    tasks = ipo_tasks if ipo_tasks else []
+    if do_sub and tasks:
+        if not do_pos:
+            logger.info("[配置] 检测到申购任务，强制开启「查仓底」流程以获取现金余额")
+            do_pos = True
+
+    # 初始化数据包，并预设"未采集"状态
+    display_name = f"{real_name} {username}".strip() if real_name else username
+    data = {
+        "账户": username,
+        "登录账号": username,
+        "账户编号": username,
+        "配置账户": username,
+        "姓名": real_name,
+        "展示名称": display_name,
+        "采集时间": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "数据状态": "正常",
+        "优惠券": [],
+        "昨日结存": "未采集",
+        "资产净值": "未采集",
+        "可用现金": "未采集",
+        "证券市值": "未采集",
+        "支票及转账": "未采集",
+        "即时收支": "未采集"
+    }
+    
+    # ── 流程 1: 查优惠券（最高优先级）────────────────────────────
+    _emit_task_phase(
+        phase_callback,
+        "task_collect_started",
+        "running",
+        {
+            "account": username,
+            "has_ipo_tasks": bool(tasks),
+            "fetch_coupon": bool(do_coupon),
+            "get_position": bool(do_pos),
+            "fetch_ipo": bool(do_fetch),
+            "subscribe_ipo": bool(do_sub),
+        },
+    )
+
+    if do_coupon:
+        coupons = fetch_coupons(d)
+        data["优惠券"] = coupons
+        save_data(data)
+    else:
+        logger.info("[流程] 根据配置跳过「查优惠券」")
+
+    # ── 流程 2: 查仓底─────────────────────────────────────────
+    if do_pos:
+        navigate_to_position(d)
+        pos_data = get_data(d)
+        data.update(pos_data)
+    else:
+        logger.info("[流程] 根据配置跳过「查仓底」")
+        skip_msg = "已跳过"
+        data.update({
+            "数据状态": "已跳过仓底采集",
+            "昨日结存": skip_msg, "资产净值": skip_msg, "可用现金": skip_msg,
+            "证券市值": skip_msg, "支票及转账": skip_msg, "即时收支": skip_msg
+        })
+
+    # ── IPO 预检：申购前强制查一次已有记录，用于跳过重复申购或先取消后申购 ──
+    existing_orders = []
+    filtered_cancel_targets = cancel_targets.copy() if isinstance(cancel_targets, list) else []
+    filtered_tasks = tasks.copy()
+    display_cash = parse_money(data.get("可用现金"))
+    effective_cash = display_cash
+    precheck_required = do_sub and bool(filtered_tasks)
+    if precheck_required:
+        try:
+            existing_orders = fetch_ipo_orders(d, include_skipped=True)
+            reserved_cash, reserved_count = calc_reserved_cash(existing_orders)
+            effective_cash = max(display_cash - reserved_cash, 0.0)
+            logger.info("[IPO额度] 页面可用 %.2f - 已占用 %.2f（%d条）= 可申购 %.2f", display_cash, reserved_cash, reserved_count, effective_cash)
+        except Exception as e:
+            logger.warning("[IPO预查询] 申购前查询认购记录失败，按原流程继续: %s", e)
+            existing_orders = []
+
+        existing_pairs = set()
+        existing_code_to_qtys = {}
+        cancelled_codes = set()
+        active_codes = set()
+        for order in existing_orders:
+            order_code = str(order.get("代码", "")).strip()
+            order_qty = normalize_qty(order.get("数量"))
+            status_text = str(order.get("状态", "")).strip()
+            is_cancelled = is_inactive_ipo_status(status_text)
+            if order_code and order_qty and not is_cancelled:
+                existing_pairs.add((order_code, order_qty))
+                existing_code_to_qtys.setdefault(order_code, set()).add(order_qty)
+            if not order_code:
+                continue
+            if is_cancelled:
+                cancelled_codes.add(order_code)
+            else:
+                active_codes.add(order_code)
+
+        skipped_cancel_codes = cancelled_codes - active_codes
+
+        matched_pairs = set()
+        changed_qty_codes = set()
+        for stock_code, target_qty in filtered_tasks:
+            code = str(stock_code).strip()
+            norm_qty = normalize_qty(target_qty)
+            pair = (code, norm_qty)
+            existing_qtys = existing_code_to_qtys.get(code, set())
+            if norm_qty and pair in existing_pairs:
+                matched_pairs.add(pair)
+            elif norm_qty and existing_qtys and norm_qty not in existing_qtys:
+                changed_qty_codes.add(code)
+            elif norm_qty is None and existing_qtys:
+                # 目标数量为 max / 非固定值 时，只要已存在有效记录，就必须先取消后重申，避免重复认购
+                changed_qty_codes.add(code)
+
+        if skipped_cancel_codes:
+            filtered_cancel_targets = [
+                code for code in filtered_cancel_targets
+                if str(code).strip() not in skipped_cancel_codes
+            ]
+            logger.info("[IPO对冲] 预查询已确认 %d 只股票仅存在取消类记录，跳过取消流程: %s", len(skipped_cancel_codes), sorted(skipped_cancel_codes))
+
+        if matched_pairs:
+            filtered_tasks = [
+                item for item in filtered_tasks
+                if (str(item[0]).strip(), normalize_qty(item[1])) not in matched_pairs
+            ]
+            logger.info("[IPO对冲] 已按代码+数量跳过 %d 组重复申购项", len(matched_pairs))
+
+        if changed_qty_codes:
+            for code in sorted(changed_qty_codes):
+                if code not in filtered_cancel_targets:
+                    filtered_cancel_targets.append(code)
+                if code not in forced_cancel_targets:
+                    forced_cancel_targets.append(code)
+            logger.info("[IPO对冲] 检测到 %d 只股票已有有效记录但本次需重新申购，将先取消后再申购: %s", len(changed_qty_codes), sorted(changed_qty_codes))
+
+    # ── 流程 2: 取消申购（查仓底后执行，不中断后续流程）────────
+    cancel_results = []
+    should_cancel = do_cancel or bool(forced_cancel_targets)
+    if should_cancel:
+        logger.warning("[流程] 触发「取消认购新股」，在查仓底后执行，不中断后续流程。")
+        data["数据状态"] = "执行取消认购"
+        if filtered_cancel_targets:
+            try:
+                cancel_results = cancel_ipo_orders(d, filtered_cancel_targets.copy())
+            except Exception as e:
+                logger.warning("[IPO取消] 执行取消流程异常，继续后续流程: %s", e)
+                cancel_results = []
+        else:
+            logger.info("[IPO取消] 没有需要执行取消的股票代码（可能已被对冲过滤或无需取消）。")
+
+    if should_cancel and do_sub and filtered_tasks:
+        try:
+            time.sleep(1)
+            existing_orders = parse_order_list(d, mode="subscription", include_skipped=True, allow_swipe=True, verbose=False)
+            reserved_cash, reserved_count = calc_reserved_cash(existing_orders)
+            effective_cash = max(display_cash - reserved_cash, 0.0)
+            logger.info("[IPO额度] 取消后重算：页面可用 %.2f - 已占用 %.2f（%d条）= 可申购 %.2f", display_cash, reserved_cash, reserved_count, effective_cash)
+        except Exception as e:
+            logger.warning("[IPO额度] 取消后读取认购记录失败，沿用可申购 %.2f: %s", effective_cash, e)
+
+    # ── 流程 3: 新股申购 ───────────────────────────────────────
+    successful_sub_codes = set()
+    if do_sub and filtered_tasks:
+        for stock_code, target_qty in filtered_tasks:
+            try:
+                s_name, s_code, s_qty, s_price, s_amount, s_fee, s_msg, s_ok = subscribe_ipo(d, stock_code, effective_cash, target_qty)
+
+                if not s_ok:
+                    logger.warning("[IPO] %s 认购失败: %s", stock_code, s_msg)
+
+                if s_ok:
+                    successful_sub_codes.add(str(s_code or stock_code).strip())
+                    used_cash = parse_money(s_amount) * 0.1 + 88 if parse_money(s_amount) > 0 else 0.0
+                    effective_cash = max(effective_cash - used_cash, 0.0)
+                    logger.info("[IPO额度] %s 成功，占用 %.2f，剩余 %.2f", stock_code, used_cash, effective_cash)
+                    time.sleep(3)
+            except Exception as e:
+                logger.error("[IPO] %s 认购异常: %s", stock_code, e)
+    elif do_sub:
+        logger.info("[IPO] 无有效申购任务")
+    else:
+        logger.info("[流程] 根据配置跳过「新股认购」")
+
+    # 认购结束后，当前页面在【认购中列表】
+    # 如果还有后续任务（如查询记录），需要先返回到主页面
+    if do_fetch:
+        from .utils import safe_click as _sc
+        from .elements import ID_BACK_BTN
+        logger.info("[流程] 返回主页面，准备查询认购记录...")
+        _sc(d, resource_id=ID_BACK_BTN, timeout=5)
+        time.sleep(2)
+
+    # ── 流程 4: 查询认购记录（取消流程触发后也强制执行一次）────
+    if do_fetch or should_cancel:
+        try:
+            ipo_snapshot = fetch_ipo_snapshot(d)
+            existing_orders = ipo_snapshot.get("subscriptions", [])
+            data["新股认购记录"] = existing_orders
+            data["中签记录"] = ipo_snapshot.get("allotments", [])
+            logger.info("[IPO查询] 已读到 %d 条认购记录，%d 条中签记录", len(existing_orders), len(data["中签记录"]))
+        except Exception as e:
+            logger.warning("[IPO查询] 失败: %s", e)
+            data["新股认购记录"] = []
+            data["中签记录"] = []
+            existing_orders = []
+    else:
+        existing_orders = []
+        logger.info("[流程] 根据配置跳过「查询记录」")
+
+    # ── 流程 5: 补申购校验 ─────────────────────────────────────
+    # 如果有申购任务，但查询结果里没看到对应的有效记录，说明可能没成功，再补一遍
+    if do_sub and filtered_tasks and existing_orders is not None:
+        # 仅把未取消/未撤回/未失败的记录视为已确认存在
+        confirmed_codes = set()
+        for order in existing_orders:
+            code = str(order.get("代码", "")).strip()
+            status_text = str(order.get("状态", "")).strip()
+            if code and not is_inactive_ipo_status(status_text):
+                confirmed_codes.add(code)
+
+        missing_tasks = []
+        for stock_code, target_qty in filtered_tasks:
+            sc = str(stock_code).strip()
+            if sc not in confirmed_codes:
+                # 再检查一下本轮是否已经提交成功（可能查询记录有延迟）
+                already_ok = sc in successful_sub_codes
+                if not already_ok:
+                    missing_tasks.append((stock_code, target_qty))
+
+        if missing_tasks:
+            logger.warning("[补申购] 检测到 %d 只股票在认购记录中未找到，开始补申购: %s",
+                           len(missing_tasks), [t[0] for t in missing_tasks])
+            for stock_code, target_qty in missing_tasks:
+                try:
+                    s_name, s_code, s_qty, s_price, s_amount, s_fee, s_msg, s_ok = \
+                        subscribe_ipo(d, stock_code, effective_cash, target_qty)
+
+                    if s_ok:
+                        successful_sub_codes.add(str(s_code or stock_code).strip())
+                        used_cash = parse_money(s_amount) * 0.1 + 88 if parse_money(s_amount) > 0 else 0.0
+                        effective_cash = max(effective_cash - used_cash, 0.0)
+                        logger.info("[IPO额度] %s 补购成功，占用 %.2f，剩余 %.2f", stock_code, used_cash, effective_cash)
+                        time.sleep(3)
+                    else:
+                        logger.warning("[补申购] %s 补认购失败: %s", stock_code, s_msg)
+                except Exception as e:
+                    logger.error("[补申购] %s 异常: %s", stock_code, e)
+
+            # 补完后重新查一次记录
+            if do_fetch or should_cancel:
+                try:
+                    existing_orders = fetch_ipo_orders(d)
+                    data["新股认购记录"] = existing_orders
+                    logger.info("[IPO查询-补后] 已读到 %d 条认购记录", len(existing_orders))
+                except Exception as e:
+                    logger.warning("[IPO查询-补后] 失败: %s", e)
+        else:
+            logger.info("[补申购] 所有申购股票均已在认购记录中确认存在，无需补购")
+    elif do_sub:
+        pass  # 无申购任务或无查询数据，跳过
+
+    _emit_task_phase(
+        phase_callback,
+        "task_collect_completed",
+        "success",
+        {
+            "account": username,
+            "data_status": data.get("鏁版嵁鐘舵€?"),
+        },
+    )
+    save_data(data)
+
+    # 任务结束后的清理逻辑
+    if wait_seconds > 0:
+        logger.info("[wait] account %s completed; keeping app open for %.0fs before cleanup", account_label, wait_seconds)
+        time.sleep(wait_seconds)
+
+    if not _should_keep_alive(cfg_flags):
+        d.app_stop(PKG)
+        try: d.watcher.stop()
+        except: pass
+        logger.info("[采集] 账户 %s 完成并关闭 [ok]", account_label)
+    else:
+        reason = "negative wait_seconds" if wait_seconds < 0 else "DEBUG_KEEP_ALIVE enabled"
+        logger.info("[debug] %s; keeping app state for account %s [ok]", reason, account_label)
+
+
+def report_failed_data(username: str, error_msg: str, real_name: str = ""):
+    """当账户彻底失败后，上报一份全 0 数据，确保网页端能感知到今日的异常状态。"""
+    clean_msg = str(error_msg).split('\n')[0][:30]    # 精简错误信息
+    logger.warning("[兜底] 账户 %s 采集彻底失败 (%s)，正在上报异常状态...", username, clean_msg)
+    
+    # 构造一份带有异常描述的"失败"数据
+    err_label = f"失败({clean_msg})"
+    display_name = f"{real_name} {username}".strip() if real_name else username
+    fail_data = {
+        "账户": username,
+        "登录账号": username,
+        "账户编号": username,
+        "配置账户": username,
+        "姓名": real_name,
+        "展示名称": display_name,
+        "数据状态": f"⚠ {clean_msg}",
+        "采集时间": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "昨日结存": err_label,
+        "资产净值": err_label,
+        "可用现金": err_label,
+        "证券市值": err_label,
+        "支票及转账": err_label,
+        "即时收支": err_label,
+        "持仓": [],
+        "暗盘持仓": [],
+        "新股认购": {"状态": "采集失败", "成功": False}
+    }
+    save_data(fail_data)
+
+
+# ─── 单模拟器批量采集 ────────────────────────────────────
+def collect_batch(emu_index: int, accounts: list):
+    """在一个模拟器上顺序采集多个账户，支持错误重试入队。"""
+    import os
+    from .config import DEVICE_SERIAL
+
+    mumu = None
+    name_list = [(a[2] if len(a) > 2 and a[2] else a[0]) for a in accounts]
+    logger.info("[批次] 模拟器 #%d 启动，共 %d 个账户: %s",
+                emu_index, len(name_list), ", ".join(name_list))
+    
+    # 初始化任务队列和重试计数器
+    task_queue = deque(accounts)
+    retry_counts = {a[0]: 0 for a in accounts}
+    
+    try:
+        if MUMU_PATH and not USE_HTTP_MODE:
+            d, mumu = connect_emu(emu_index, name_list)
+        else:
+            # HTTP 模式或纯直连模式：按索引从设备池中取对应的 IP/Serial
+            serials = parse_serials()
+            from .config import DEVICE_SERIAL
+            target_device = serials[emu_index % len(serials)] if serials else DEVICE_SERIAL
+            d = connect_direct(target_device)
+
+        while task_queue:
+            item = task_queue.popleft()
+            # 兼容旧版本：若 Excel 数据不足 5 项，则使用默认值
+            username, password = item[0], item[1]
+            real_name = item[2] if len(item) > 2 else ""
+            ipo_tasks = item[3] if len(item) > 3 else []
+            cfg_flags = item[4] if len(item) > 4 else {}
+            account_label = real_name or username
+            
+            try:
+                collect_account(d, username, password, real_name, ipo_tasks, cfg_flags)
+            except Exception as e:
+                retry_counts[username] += 1
+                curr_cnt = retry_counts[username]
+                
+                logger.error("[采集] 账户 %s 环节出错 (第 %d 次): %s", account_label, curr_cnt, e)
+                
+                # 出错后立即关闭守卫，防止干扰下一次登录
+                try: d.watcher.stop()
+                except: pass
+                
+                # 保存截图记录现场
+                try:
+                    safe_label = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in account_label)
+                    pic_name = os.path.join(LOG_DIR, f"error_{safe_label}_try{curr_cnt}.png")
+                    d.screenshot(pic_name)
+                    logger.info("[采集] 错误截图已保存: %s", pic_name)
+                except: pass
+                
+                if curr_cnt < 2:
+                    logger.warning("[采集] 账户 %s 失败，准备重试...", account_label)
+                    report_failed_data(username, f"重试中({curr_cnt}/2): {str(e)}", real_name)
+                    task_queue.append(item)
+                else:
+                    logger.error("[采集] 账户 %s 已失败 2 次，放弃采集", account_label)
+                    report_failed_data(username, f"最终失败: {str(e)}", real_name)
+                    
+    finally:
+        try:
+            if 'd' in locals():
+                d.watcher.stop()
+        except: pass
+        
+        # 只有非调试模式才关闭模拟器
+        if mumu and not DEBUG_KEEP_ALIVE:
+            mumu.shutdown(emu_index)
+        elif mumu and DEBUG_KEEP_ALIVE:
+            logger.info("[调试] DEBUG_KEEP_ALIVE 开启，跳过关闭模拟器 #%d", emu_index)
+
+
+def _prepare_runtime_environment():
+    """确保 MuMu ADB 路径可被识别。"""
+    if MUMU_PATH and os.path.exists(MUMU_PATH):
+        if MUMU_PATH not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = MUMU_PATH + os.pathsep + os.environ.get("PATH", "")
+            logger.debug("[环境] 已注入 MuMu ADB 路径到系统 PATH: %s", MUMU_PATH)
+
+
+def _collect_single_runtime_account(item, phase_callback=None):
+    username, password = item[0], item[1]
+    real_name = item[2] if len(item) > 2 else ""
+    ipo_tasks = item[3] if len(item) > 3 else []
+    cfg_flags = item[4] if len(item) > 4 else {}
+    emu_index = item[5] if len(item) > 5 else 0
+    account_label = real_name or username
+
+    d = None
+    mumu = None
+    try:
+        if MUMU_PATH and not USE_HTTP_MODE:
+            if emu_index is None:
+                raise RuntimeError(f"账户 {username} 未绑定模拟器编号")
+            d, mumu = connect_emu(emu_index, [account_label])
+        else:
+            serials = parse_serials()
+            from .config import DEVICE_SERIAL
+            serial_index = int(emu_index or 0)
+            target_device = serials[serial_index % len(serials)] if serials else DEVICE_SERIAL
+            d = connect_direct(target_device)
+
+        collect_account(d, username, password, real_name, ipo_tasks, cfg_flags, phase_callback=phase_callback)
+    finally:
+        try:
+            if d is not None:
+                d.watcher.stop()
+        except Exception:
+            pass
+        if mumu and not _should_keep_alive(cfg_flags):
+            try:
+                mumu.shutdown(emu_index)
+            except Exception:
+                pass
+
+
+def _run_task_collect(runtime_account, phase_callback=None):
+    _collect_single_runtime_account(runtime_account, phase_callback=phase_callback)
+    return {
+        "account": runtime_account[0],
+        "task_type": "collect",
+    }
+
+
+def _run_task_ipo(runtime_account, task_type: str, phase_callback=None):
+    username, password = runtime_account[0], runtime_account[1]
+    real_name = runtime_account[2] if len(runtime_account) > 2 else ""
+    ipo_tasks = runtime_account[3] if len(runtime_account) > 3 else []
+    cfg_flags = runtime_account[4] if len(runtime_account) > 4 else {}
+    emu_index = runtime_account[5] if len(runtime_account) > 5 else 0
+    account_label = real_name or username
+
+    if not ipo_tasks:
+        raise RuntimeError(f"任务 {task_type} 未配置 IPO 股票")
+
+    d = None
+    mumu = None
+    try:
+        if MUMU_PATH and not USE_HTTP_MODE:
+            if emu_index is None:
+                raise RuntimeError(f"账户 {username} 未绑定模拟器编号")
+            d, mumu = connect_emu(emu_index, [account_label])
+        else:
+            serials = parse_serials()
+            from .config import DEVICE_SERIAL
+            serial_index = int(emu_index or 0)
+            target_device = serials[serial_index % len(serials)] if serials else DEVICE_SERIAL
+            d = connect_direct(target_device)
+
+        from .device import start_app
+
+        app_ready = start_app(d)
+        if not app_ready:
+            raise RuntimeError("app installed just now, task stopped for safety")
+
+        _emit_task_phase(phase_callback, "task_login_started", "running", {"account": username})
+        login(d, username, password)
+        setup_watchers(d)
+        _emit_task_phase(phase_callback, "task_login_completed", "success", {"account": username})
+
+        _emit_task_phase(
+            phase_callback,
+            "task_collect_started",
+            "running",
+            {
+                "account": username,
+                "task_type": task_type,
+                "ipo_task_count": len(ipo_tasks),
+            },
+        )
+
+        if task_type == "ipo_cancel":
+            target_codes = [str(item[0]).strip() for item in ipo_tasks if str(item[0]).strip()]
+            result = cancel_ipo_orders(d, target_codes)
+            _emit_task_phase(
+                phase_callback,
+                "task_collect_completed",
+                "success",
+                {"account": username, "task_type": task_type, "cancelled_count": len(target_codes)},
+            )
+            return {
+                "account": username,
+                "task_type": task_type,
+                "cancelled_codes": target_codes,
+                "result": result,
+            }
+
+        if task_type == "ipo_subscribe":
+            navigate_to_position(d)
+            position_data = get_data(d)
+            cash_text = position_data.get("可用现金") or position_data.get("总现金结余") or "0"
+            try:
+                cash = float(str(cash_text).replace(",", "").replace("$", "").strip() or "0")
+            except Exception:
+                cash = 0.0
+
+            results = []
+            effective_cash = cash
+            for stock_code, target_qty in ipo_tasks:
+                outcome = subscribe_ipo(d, stock_code, effective_cash, target_qty)
+                results.append(
+                    {
+                        "stock_code": stock_code,
+                        "target_qty": target_qty,
+                        "result": outcome,
+                    }
+                )
+            _emit_task_phase(
+                phase_callback,
+                "task_collect_completed",
+                "success",
+                {"account": username, "task_type": task_type, "result_count": len(results)},
+            )
+            return {
+                "account": username,
+                "task_type": task_type,
+                "cash": cash,
+                "results": results,
+            }
+
+        raise RuntimeError(f"unsupported task type: {task_type}")
+    finally:
+        try:
+            if d is not None:
+                d.watcher.stop()
+        except Exception:
+            pass
+        if mumu and not _should_keep_alive(cfg_flags):
+            try:
+                mumu.shutdown(emu_index)
+            except Exception:
+                pass
+
+
+def _execute_task_by_type(task: dict, runtime_account, phase_callback=None):
+    task_type = str(task.get("task_type") or "collect").strip() or "collect"
+    if task_type == "collect":
+        return _run_task_collect(runtime_account, phase_callback=phase_callback)
+    if task_type in {"ipo_subscribe", "ipo_cancel"}:
+        return _run_task_ipo(runtime_account, task_type, phase_callback=phase_callback)
+    raise RuntimeError(f"unsupported task type: {task_type}")
+
+
+def collect_queued_tasks(limit: int = 20) -> int:
+    """消费后台已创建的 queued 任务。"""
+    _prepare_runtime_environment()
+    queued_tasks = list_task_instances_by_status("queued", limit=limit)
+    if not queued_tasks:
+        return 0
+
+    logger.info("[任务] 检测到 %d 个待执行任务，开始任务模式采集", len(queued_tasks))
+    handled = 0
+    for task in queued_tasks:
+        task_id = task["id"]
+        phase_callback = lambda step_name, status, payload=None, error_message="": append_task_step(
+            task_id,
+            step_name,
+            status,
+            payload=payload,
+            error_message=error_message,
+        )
+        append_task_step(
+            task_id,
+            "task_prepare",
+            "running",
+            payload={
+                "task_type": task.get("task_type"),
+                "account_id": task.get("account_id"),
+                "template_id": task.get("template_id"),
+            },
+        )
+        runtime_account = get_runtime_account(task["account_id"], task.get("template_id"))
+        if not runtime_account:
+            append_task_step(task_id, "task_prepare", "failed", error_message="runtime account not found")
+            mark_task_finished(task_id, "failed", error_message="runtime account not found")
+            logger.warning(
+                "[task] task #%d skipped because runtime account was not found (account_id=%s, template_id=%s)",
+                task_id,
+                task.get("account_id"),
+                task.get("template_id"),
+            )
+            handled += 1
+            continue
+        append_task_step(task_id, "task_prepare_completed", "success", payload={"account_id": task.get("account_id")})
+
+        account_label = runtime_account[2] or runtime_account[0]
+        logger.info("[任务] 开始执行任务 #%d -> %s", task_id, account_label)
+        assigned_device = acquire_device_for_task(
+            task_id,
+            preferred_device_id=task.get("device_id"),
+            account_id=task.get("account_id"),
+        )
+        if not assigned_device:
+            append_task_step(
+                task_id,
+                "task_requeued",
+                "warning",
+                payload={
+                    "preferred_device_id": task.get("device_id"),
+                    "account_id": task.get("account_id"),
+                    "reason": "no available device",
+                },
+                error_message="no available device",
+            )
+            defer_task_instance(
+                task_id,
+                "no available device",
+                context_patch={
+                    "preferred_device_id": task.get("device_id"),
+                    "account_id": task.get("account_id"),
+                },
+            )
+            logger.warning(
+                "[task] task #%d kept queued because no device was available (preferred_device_id=%s, account_id=%s)",
+                task_id,
+                task.get("device_id"),
+                task.get("account_id"),
+            )
+            continue
+
+        mark_task_assigned(task_id, assigned_device.get("id"))
+        append_task_step(task_id, "task_assigned", "assigned", payload={"device_id": assigned_device.get("id")})
+        append_task_step(
+            task_id,
+            "task_device_ready",
+            "success",
+            payload={"device_id": assigned_device.get("id"), "device_name": assigned_device.get("name")},
+        )
+        mark_task_running(task_id)
+        append_task_step(task_id, "task_started", "running", payload={"account": runtime_account[0]})
+        try:
+            result = _execute_task_by_type(task, runtime_account, phase_callback=phase_callback)
+            append_task_step(task_id, "task_report_started", "running", payload={"task_type": task.get("task_type")})
+            mark_task_saving_result(task_id, result=result)
+            append_task_step(task_id, "task_saving_result", "saving_result", payload=result)
+            append_task_step(task_id, "task_report_completed", "success", payload={"task_type": task.get("task_type")})
+            append_task_step(task_id, "task_completed", "success", payload=result)
+            mark_task_finished(task_id, "success", result=result)
+            handled += 1
+        except Exception as e:
+            error_message = str(e)
+            should_auto_retry, retry_category, retry_count, retry_limit = _resolve_auto_retry_state(task, error_message)
+            if should_auto_retry:
+                next_retry_count = retry_count + 1
+                append_task_step(
+                    task_id,
+                    "task_requeued",
+                    "warning",
+                    payload={
+                        "account": runtime_account[0],
+                        "reason": "auto_retry",
+                        "retry_category": retry_category,
+                        "retry_count": next_retry_count,
+                        "retry_limit": retry_limit,
+                    },
+                    error_message=error_message,
+                )
+                requeue_task_instance(
+                    task_id,
+                    reason=error_message,
+                    context_patch={
+                        "auto_retry": {
+                            "category": retry_category,
+                            "count": next_retry_count,
+                            "limit": retry_limit,
+                            "last_error": error_message,
+                            "last_requeued_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        }
+                    },
+                )
+                logger.warning(
+                    "[task] task #%d auto requeued after %s failure (%d/%d): %s",
+                    task_id,
+                    retry_category,
+                    next_retry_count,
+                    retry_limit,
+                    error_message,
+                )
+                handled += 1
+                continue
+
+            append_task_step(task_id, "task_completed", "failed", error_message=error_message)
+            mark_task_finished(task_id, "failed", error_message=error_message, result={"account": runtime_account[0]})
+            handled += 1
+            logger.error("[任务] 任务 #%d 执行失败: %s", task_id, e, exc_info=True)
+
+
+# ─── 全量采集编排 ────────────────────────────────────────
+def collect():
+    """采集所有账户：根据配置分配物理设备或模拟器。"""
+    import os
+    from .config import MUMU_PATH
+
+    handled_tasks = collect_queued_tasks()
+    if handled_tasks:
+        logger.info("[任务] 已完成 %d 个 queued 任务，本轮不再执行全量采集", handled_tasks)
+        return
+
+    # 1. 环境变量自愈：如果配了 MuMu 路径，确保其下的 adb.exe 优先被系统识别
+    if MUMU_PATH and os.path.exists(MUMU_PATH):
+        if MUMU_PATH not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = MUMU_PATH + os.pathsep + os.environ.get("PATH", "")
+            logger.debug("[环境] 已注入 MuMu ADB 路径到系统 PATH: %s", MUMU_PATH)
+
+    # 2. 动态获取配置（若变量不存在给出友好报错）
+    try:
+        max_concurrent = int(os.getenv("MUMU_MAX_CONCURRENT", "1"))
+    except (TypeError, ValueError) as e:
+        logger.error("[采集] .env 配置项解析失败: %s", e)
+        return
+
+    accounts = parse_accounts()
+    if not accounts:
+        logger.warning("[collect] no runnable accounts found; check admin console data in config.db, or enable Excel import/fallback explicitly")
+        return
+
+    logger.info("[采集] 开始采集，有效账户数: %d，最大并发: %d",
+                len(accounts), max_concurrent)
+
+    if MUMU_PATH and not USE_HTTP_MODE:
+        grouped = {}
+        for account in accounts:
+            emu_index = account[5] if len(account) > 5 else None
+            if emu_index is None:
+                continue
+            grouped.setdefault(emu_index, []).append(account)
+        batches = list(grouped.items())
+    else:
+        batches = [(idx, [account]) for idx, account in enumerate(accounts)]
+
+    # 逻辑分流：根据模式决定并发池
+    serials = parse_serials()
+    pool_size = max_concurrent
+
+    if USE_HTTP_MODE and serials:
+        # HTTP 模式：并发由物理设备数与配置上限共同决定
+        pool_size = min(len(serials), max_concurrent)
+        logger.info("[采集] 启用 HTTP 远程集群: 设备数[%d], 并发[%d]", len(serials), pool_size)
+    else:
+        logger.info("[采集] 启用模拟器/单机模式，并发上限: %d", pool_size)
+
+    logger.info("[采集] 共需 %d 台模拟器（%d 个批次），每轮最多并行 %d 台",
+                len(batches), len(batches), pool_size)
+
+    # ── 线程池调度：任意一台模拟器完成即立刻接入下一个 batch ──────
+    sem = threading.Semaphore(pool_size)
+    all_threads = []
+
+    for batch_pos, (batch_key, batch) in enumerate(batches):
+        emu_index = batch_key if (MUMU_PATH and not USE_HTTP_MODE) else batch_pos
+
+        sem.acquire()
+        logger.info("[采集] 启动模拟器 #%d，账户: %s",
+                    emu_index, ", ".join((a[2] if len(a) > 2 and a[2] else a[0]) for a in batch))
+
+        def _run(ei=emu_index, b=batch):
+            try:
+                collect_batch(ei, b)
+            finally:
+                sem.release()
+
+        t = threading.Thread(
+            target=_run,
+            name="dev-{}/{}".format(emu_index, ",".join((a[2] if len(a) > 2 and a[2] else a[0]) for a in batch)),
+            daemon=True,
+        )
+        all_threads.append(t)
+        t.start()
+
+    # 等待全部任务完成
+    for t in all_threads:
+        t.join()
+
+    logger.info("[采集] 所有账户采集完成 [ok]")

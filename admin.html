@@ -1,0 +1,1502 @@
+<!DOCTYPE html>
+<html lang="zh">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>管理后台</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #111827;
+      --panel-soft: #1f2937;
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --accent: #22c55e;
+      --accent-soft: rgba(34, 197, 94, 0.15);
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --radius: 16px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "PingFang SC", sans-serif;
+      background:
+        radial-gradient(circle at top right, rgba(34, 197, 94, 0.15), transparent 28%),
+        linear-gradient(180deg, #0b1220 0%, var(--bg) 100%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    .page {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+
+    .hero {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    .hero h1 {
+      margin: 0 0 8px;
+      font-size: 30px;
+      line-height: 1.1;
+    }
+
+    .hero p {
+      margin: 0;
+      color: var(--muted);
+      max-width: 760px;
+    }
+
+    .hero-actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .btn,
+    button {
+      border: none;
+      border-radius: 12px;
+      padding: 10px 14px;
+      color: #fff;
+      background: #2563eb;
+      cursor: pointer;
+      font-size: 14px;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+
+    .btn:hover,
+    button:hover {
+      opacity: 0.92;
+    }
+
+    .btn:active,
+    button:active {
+      transform: translateY(1px);
+    }
+
+    .btn.secondary {
+      background: var(--panel-soft);
+      border: 1px solid var(--border);
+    }
+
+    .btn.warn {
+      background: #b45309;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+
+    .card,
+    .section {
+      background: rgba(17, 24, 39, 0.86);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      backdrop-filter: blur(10px);
+    }
+
+    .card {
+      padding: 16px;
+    }
+
+    .label {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .value {
+      font-size: 26px;
+      font-weight: 700;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      gap: 18px;
+    }
+
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .section {
+      overflow: hidden;
+    }
+
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-size: 18px;
+    }
+
+    .section-body {
+      padding: 18px;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .form-grid.single {
+      grid-template-columns: 1fr;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field label {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    input,
+    select,
+    textarea {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text);
+      padding: 10px 12px;
+      font-size: 14px;
+      outline: none;
+    }
+
+    textarea {
+      min-height: 88px;
+      resize: vertical;
+    }
+
+    .checkbox-row {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-top: 4px;
+    }
+
+    .checkbox-row label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text);
+    }
+
+    .checkbox-row input {
+      width: auto;
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 14px;
+      flex-wrap: wrap;
+    }
+
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .list-item {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .list-item-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+
+    .list-item-title {
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .sub {
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: #fff;
+      white-space: nowrap;
+    }
+
+    .badge.success {
+      background: var(--accent-soft);
+      color: #86efac;
+    }
+
+    .badge.warn {
+      background: rgba(245, 158, 11, 0.12);
+      color: #fbbf24;
+    }
+
+    .badge.danger {
+      background: rgba(239, 68, 68, 0.12);
+      color: #fca5a5;
+    }
+
+    .badge.muted {
+      color: var(--muted);
+    }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .chip {
+      border-radius: 999px;
+      padding: 5px 10px;
+      background: rgba(37, 99, 235, 0.12);
+      color: #93c5fd;
+      font-size: 12px;
+    }
+
+    .toolbar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+
+    .empty {
+      color: var(--muted);
+      text-align: center;
+      padding: 28px 16px;
+      border: 1px dashed var(--border);
+      border-radius: 14px;
+    }
+
+    .log-box {
+      margin-top: 12px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      background: rgba(255, 255, 255, 0.02);
+      font-size: 13px;
+      color: var(--muted);
+      white-space: pre-wrap;
+      line-height: 1.5;
+    }
+
+    .inline-select {
+      min-width: 140px;
+      width: auto;
+      flex: 1 1 140px;
+    }
+
+    .detail-section + .detail-section {
+      margin-top: 16px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+
+    .detail-title {
+      margin: 0 0 8px;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .detail-table {
+      display: grid;
+      grid-template-columns: 120px 1fr;
+      gap: 8px 12px;
+      font-size: 13px;
+      white-space: normal;
+    }
+
+    .detail-table .key {
+      color: var(--muted);
+    }
+
+    .step-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .step-item {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    .step-item-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+
+    .step-name {
+      font-weight: 600;
+    }
+
+    @media (max-width: 1024px) {
+      .grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .layout {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .page {
+        padding: 14px;
+      }
+
+      .hero {
+        flex-direction: column;
+      }
+
+      .grid,
+      .form-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="page">
+    <div class="hero">
+      <div>
+        <h1>自动化管理后台</h1>
+        <p>在这里统一管理账号、设备、任务模板和任务实例。当前页面优先服务第一阶段产品化改造，重点是把配置和任务从 Excel / 脚本操作迁移到后台。</p>
+      </div>
+      <div class="hero-actions">
+        <a class="btn secondary" href="/">返回监控页</a>
+        <button class="btn" onclick="refreshAll()">刷新全部</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="label">待执行任务</div>
+        <div class="value" id="stat-queued">0</div>
+      </div>
+      <div class="card">
+        <div class="label">运行中任务</div>
+        <div class="value" id="stat-running">0</div>
+      </div>
+      <div class="card">
+        <div class="label">成功任务</div>
+        <div class="value" id="stat-success">0</div>
+      </div>
+      <div class="card">
+        <div class="label">失败任务</div>
+        <div class="value" id="stat-failed">0</div>
+      </div>
+    </div>
+
+    <div class="layout">
+      <div class="stack">
+        <section class="section">
+          <div class="section-head">
+            <h2>新增账号</h2>
+            <span class="badge muted">Accounts</span>
+          </div>
+          <div class="section-body">
+            <div class="form-grid">
+              <div class="field">
+                <label for="account-username">账号</label>
+                <input id="account-username" placeholder="demo_user">
+              </div>
+              <div class="field">
+                <label for="account-real-name">姓名</label>
+                <input id="account-real-name" placeholder="张三">
+              </div>
+              <div class="field">
+                <label for="account-password">密码</label>
+                <input id="account-password" type="password" placeholder="******">
+              </div>
+              <div class="field">
+                <label for="account-device">绑定设备</label>
+                <select id="account-device"></select>
+              </div>
+            </div>
+            <div class="actions">
+              <button onclick="createAccount()">创建账号</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="section-head">
+            <h2>新增设备</h2>
+            <span class="badge muted">Devices</span>
+          </div>
+          <div class="section-body">
+            <div class="form-grid">
+              <div class="field">
+                <label for="device-name">名称</label>
+                <input id="device-name" placeholder="MuMu-0">
+              </div>
+              <div class="field">
+                <label for="device-type">设备类型</label>
+                <select id="device-type">
+                  <option value="mumu">mumu</option>
+                  <option value="android">android</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="device-mode">模式</label>
+                <select id="device-mode">
+                  <option value="local">local</option>
+                  <option value="remote">remote</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="device-serial">序列号</label>
+                <input id="device-serial" placeholder="127.0.0.1:16384">
+              </div>
+              <div class="field">
+                <label for="device-emulator-index">模拟器编号</label>
+                <input id="device-emulator-index" type="number" placeholder="0">
+              </div>
+              <div class="field">
+                <label for="device-status">状态</label>
+                <select id="device-status">
+                  <option value="idle">idle</option>
+                  <option value="offline">offline</option>
+                  <option value="busy">busy</option>
+                  <option value="error">error</option>
+                  <option value="disabled">disabled</option>
+                </select>
+              </div>
+            </div>
+            <div class="actions">
+              <button onclick="createDevice()">创建设备</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="section-head">
+            <h2>新增任务模板</h2>
+            <span class="badge muted">Templates</span>
+          </div>
+          <div class="section-body">
+            <div class="form-grid">
+              <div class="field">
+                <label for="template-name">模板名称</label>
+                <input id="template-name" placeholder="default-template">
+              </div>
+              <div class="field">
+                <label for="template-account">所属账号</label>
+                <select id="template-account"></select>
+              </div>
+            </div>
+            <div class="checkbox-row">
+              <label><input type="checkbox" id="flag-fetch-coupon">查优惠券</label>
+              <label><input type="checkbox" id="flag-get-position" checked>查仓底</label>
+              <label><input type="checkbox" id="flag-fetch-ipo">查新股</label>
+              <label><input type="checkbox" id="flag-subscribe-ipo">申购 IPO</label>
+            </div>
+            <div class="form-grid single" style="margin-top: 12px;">
+              <div class="field">
+                <label for="template-cancel-codes">撤单代码</label>
+                <input id="template-cancel-codes" placeholder="1234,5678">
+              </div>
+              <div class="field">
+                <label for="template-ipo-tasks">IPO 任务</label>
+                <textarea id="template-ipo-tasks" placeholder="每行一个，格式：1234,1000&#10;5678,max"></textarea>
+              </div>
+            </div>
+            <div class="actions">
+              <button onclick="createTemplate()">创建模板</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="section-head">
+            <h2>创建任务</h2>
+            <span class="badge muted">Tasks</span>
+          </div>
+          <div class="section-body">
+            <div class="form-grid">
+              <div class="field">
+                <label for="task-type">任务类型</label>
+                <select id="task-type">
+                  <option value="collect">collect</option>
+                  <option value="ipo_subscribe">ipo_subscribe</option>
+                  <option value="ipo_cancel">ipo_cancel</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="task-account">账号</label>
+                <select id="task-account"></select>
+              </div>
+              <div class="field">
+                <label for="task-template">模板</label>
+                <select id="task-template"></select>
+              </div>
+              <div class="field">
+                <label for="task-priority">优先级</label>
+                <input id="task-priority" type="number" value="100">
+              </div>
+            </div>
+            <div class="actions">
+              <button onclick="createTask()">创建任务</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="stack">
+        <section class="section">
+          <div class="section-head">
+            <h2>账号列表</h2>
+            <div class="toolbar">
+              <button class="btn secondary" onclick="loadAccounts()">刷新账号</button>
+            </div>
+          </div>
+          <div class="section-body">
+            <div id="accounts-list" class="list"></div>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="section-head">
+            <h2>设备列表</h2>
+            <div class="toolbar">
+              <button class="btn secondary" onclick="loadDevices()">刷新设备</button>
+            </div>
+          </div>
+          <div class="section-body">
+            <div id="devices-list" class="list"></div>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="section-head">
+            <h2>任务模板</h2>
+            <div class="toolbar">
+              <button class="btn secondary" onclick="loadTemplates()">刷新模板</button>
+            </div>
+          </div>
+          <div class="section-body">
+            <div id="templates-list" class="list"></div>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="section-head">
+            <h2>任务列表</h2>
+            <div class="toolbar">
+              <button class="btn secondary" onclick="loadTasks()">刷新任务</button>
+            </div>
+          </div>
+          <div class="section-body">
+            <div id="tasks-list" class="list"></div>
+            <div id="task-detail" class="log-box">点击任务详情按钮后，这里会显示步骤记录。</div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let accounts = [];
+    let devices = [];
+    let templates = [];
+    let tasks = [];
+
+    async function api(url, options = {}) {
+      const config = {
+        headers: { 'Content-Type': 'application/json' },
+        ...options
+      };
+      const resp = await fetch(url, config);
+      const data = await resp.json();
+      if (!resp.ok || !data.success) {
+        throw new Error(data.error || `Request failed: ${resp.status}`);
+      }
+      return data;
+    }
+
+    function statusBadge(status) {
+      const map = {
+        queued: 'warn',
+        assigned: 'warn',
+        running: 'success',
+        saving_result: 'success',
+        success: 'success',
+        failed: 'danger',
+        cancelled: 'muted',
+        idle: 'success',
+        busy: 'warn',
+        offline: 'muted',
+        error: 'danger',
+        disabled: 'muted'
+      };
+      return `<span class="badge ${map[status] || 'muted'}">${status || '-'}</span>`;
+    }
+
+    function parseIpoTasks(text) {
+      return (text || '')
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map((line, index) => {
+          const parts = line.split(',').map(p => p.trim()).filter(Boolean);
+          return {
+            stock_code: parts[0] || '',
+            target_qty: parts[1] || 'max',
+            sort_order: index
+          };
+        })
+        .filter(item => item.stock_code);
+    }
+
+    function fillSelect(selectId, items, labelKey, valueKey, includeEmpty = true) {
+      const el = document.getElementById(selectId);
+      const current = el.value;
+      const options = [];
+      if (includeEmpty) {
+        options.push(`<option value="">未绑定</option>`);
+      }
+      for (const item of items) {
+        options.push(`<option value="${item[valueKey]}">${item[labelKey]}</option>`);
+      }
+      el.innerHTML = options.join('');
+      if ([...el.options].some(opt => opt.value === current)) {
+        el.value = current;
+      }
+    }
+
+    function renderAccounts() {
+      const el = document.getElementById('accounts-list');
+      if (!accounts.length) {
+        el.innerHTML = `<div class="empty">暂无账号</div>`;
+        return;
+      }
+      el.innerHTML = accounts.map(item => `
+        <div class="list-item">
+          <div class="list-item-head">
+            <div>
+              <div class="list-item-title">${item.username}</div>
+              <div class="sub">${item.real_name || '未填写姓名'}${item.device_name ? ` · 绑定设备 ${item.device_name}` : ''}</div>
+            </div>
+            ${item.enabled ? statusBadge('idle') : statusBadge('disabled')}
+          </div>
+          <div class="sub">ID: ${item.id} · ${item.has_password ? '已配置密码' : '未配置密码'}</div>
+        </div>
+      `).join('');
+    }
+
+    function renderDevices() {
+      const el = document.getElementById('devices-list');
+      if (!devices.length) {
+        el.innerHTML = `<div class="empty">暂无设备</div>`;
+        return;
+      }
+      el.innerHTML = devices.map(item => `
+        <div class="list-item">
+          <div class="list-item-head">
+            <div>
+              <div class="list-item-title">${item.name}</div>
+              <div class="sub">${item.device_type} · ${item.mode}${item.serial ? ` · ${item.serial}` : ''}</div>
+            </div>
+            ${statusBadge(item.status)}
+          </div>
+          <div class="sub">ID: ${item.id}${item.emulator_index !== null && item.emulator_index !== undefined ? ` · 模拟器编号 ${item.emulator_index}` : ''}</div>
+        </div>
+      `).join('');
+    }
+
+    function renderTemplates() {
+      const el = document.getElementById('templates-list');
+      if (!templates.length) {
+        el.innerHTML = `<div class="empty">暂无任务模板</div>`;
+        return;
+      }
+      el.innerHTML = templates.map(item => `
+        <div class="list-item">
+          <div class="list-item-head">
+            <div>
+              <div class="list-item-title">${item.name}</div>
+              <div class="sub">${item.username}${item.real_name ? ` · ${item.real_name}` : ''}</div>
+            </div>
+            ${item.enabled ? statusBadge('success') : statusBadge('disabled')}
+          </div>
+          <div class="chips">
+            <span class="chip">coupon: ${String(item.fetch_coupon)}</span>
+            <span class="chip">position: ${String(item.get_position)}</span>
+            <span class="chip">ipo_fetch: ${String(item.fetch_ipo)}</span>
+            <span class="chip">ipo_sub: ${String(item.subscribe_ipo)}</span>
+          </div>
+          <div class="sub" style="margin-top:10px;">撤单代码: ${item.cancel_ipo_codes || '-'}</div>
+          <div class="sub">IPO 任务: ${(item.ipo_tasks || []).map(t => `${t.stock_code}/${t.target_qty}`).join(', ') || '无'}</div>
+        </div>
+      `).join('');
+    }
+
+    function renderTasks() {
+      const el = document.getElementById('tasks-list');
+      if (!tasks.length) {
+        el.innerHTML = `<div class="empty">暂无任务</div>`;
+        return;
+      }
+      el.innerHTML = tasks.map(item => `
+        <div class="list-item">
+          <div class="list-item-head">
+            <div>
+              <div class="list-item-title">#${item.id} · ${item.task_type}</div>
+              <div class="sub">${item.username}${item.real_name ? ` · ${item.real_name}` : ''}</div>
+            </div>
+            ${statusBadge(item.status)}
+          </div>
+          <div class="sub">优先级 ${item.priority} · 创建于 ${item.created_at}</div>
+          <div class="actions">
+            <button class="btn secondary" onclick="viewTask(${item.id})">详情</button>
+            <button class="btn secondary" onclick="retryTask(${item.id})">重试</button>
+            <button class="btn warn" onclick="cancelTask(${item.id})">取消</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function loadStats() {
+      const data = await api('/api/admin/tasks-summary');
+      document.getElementById('stat-queued').textContent = data.queued;
+      document.getElementById('stat-running').textContent = data.running;
+      document.getElementById('stat-success').textContent = data.success_count;
+      document.getElementById('stat-failed').textContent = data.failed_count;
+    }
+
+    async function loadAccounts() {
+      const data = await api('/api/admin/accounts');
+      accounts = data.items || [];
+      fillSelect('account-device', devices, 'name', 'id');
+      fillSelect('template-account', accounts, 'username', 'id', false);
+      fillSelect('task-account', accounts, 'username', 'id', false);
+      renderAccounts();
+    }
+
+    async function loadDevices() {
+      const data = await api('/api/admin/devices');
+      devices = data.items || [];
+      fillSelect('account-device', devices, 'name', 'id');
+      renderDevices();
+    }
+
+    async function loadTemplates() {
+      const data = await api('/api/admin/task-templates');
+      templates = data.items || [];
+      fillSelect('task-template', templates, 'name', 'id', true);
+      renderTemplates();
+    }
+
+    async function loadTasks() {
+      const data = await api('/api/admin/tasks');
+      tasks = data.items || [];
+      renderTasks();
+    }
+
+    async function refreshAll() {
+      try {
+        await Promise.all([loadStats(), loadDevices(), loadAccounts(), loadTemplates(), loadTasks()]);
+      } catch (err) {
+        document.getElementById('task-detail').textContent = `刷新失败：${err.message}`;
+      }
+    }
+
+    async function createAccount() {
+      try {
+        await api('/api/admin/accounts', {
+          method: 'POST',
+          body: JSON.stringify({
+            username: document.getElementById('account-username').value.trim(),
+            real_name: document.getElementById('account-real-name').value.trim(),
+            password: document.getElementById('account-password').value.trim(),
+            device_id: document.getElementById('account-device').value || null
+          })
+        });
+        document.getElementById('account-username').value = '';
+        document.getElementById('account-real-name').value = '';
+        document.getElementById('account-password').value = '';
+        await refreshAll();
+      } catch (err) {
+        document.getElementById('task-detail').textContent = `创建账号失败：${err.message}`;
+      }
+    }
+
+    async function createDevice() {
+      try {
+        const emulatorIndexRaw = document.getElementById('device-emulator-index').value.trim();
+        await api('/api/admin/devices', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: document.getElementById('device-name').value.trim(),
+            device_type: document.getElementById('device-type').value,
+            mode: document.getElementById('device-mode').value,
+            serial: document.getElementById('device-serial').value.trim(),
+            emulator_index: emulatorIndexRaw ? Number(emulatorIndexRaw) : null,
+            status: document.getElementById('device-status').value
+          })
+        });
+        document.getElementById('device-name').value = '';
+        document.getElementById('device-serial').value = '';
+        document.getElementById('device-emulator-index').value = '';
+        await refreshAll();
+      } catch (err) {
+        document.getElementById('task-detail').textContent = `创建设备失败：${err.message}`;
+      }
+    }
+
+    async function createTemplate() {
+      try {
+        await api('/api/admin/task-templates', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: document.getElementById('template-name').value.trim(),
+            account_id: Number(document.getElementById('template-account').value),
+            fetch_coupon: document.getElementById('flag-fetch-coupon').checked ? 1 : 0,
+            get_position: document.getElementById('flag-get-position').checked ? 1 : 0,
+            fetch_ipo: document.getElementById('flag-fetch-ipo').checked ? 1 : 0,
+            subscribe_ipo: document.getElementById('flag-subscribe-ipo').checked ? 1 : 0,
+            cancel_ipo_codes: document.getElementById('template-cancel-codes').value.trim(),
+            ipo_tasks: parseIpoTasks(document.getElementById('template-ipo-tasks').value)
+          })
+        });
+        document.getElementById('template-name').value = '';
+        document.getElementById('template-cancel-codes').value = '';
+        document.getElementById('template-ipo-tasks').value = '';
+        await refreshAll();
+      } catch (err) {
+        document.getElementById('task-detail').textContent = `创建模板失败：${err.message}`;
+      }
+    }
+
+    async function createTask() {
+      try {
+        const accountId = Number(document.getElementById('task-account').value);
+        const templateRaw = document.getElementById('task-template').value;
+        await api('/api/admin/tasks', {
+          method: 'POST',
+          body: JSON.stringify({
+            task_type: document.getElementById('task-type').value,
+            account_id: accountId,
+            template_id: templateRaw ? Number(templateRaw) : null,
+            priority: Number(document.getElementById('task-priority').value || 100)
+          })
+        });
+        await refreshAll();
+      } catch (err) {
+        document.getElementById('task-detail').textContent = `创建任务失败：${err.message}`;
+      }
+    }
+
+    async function viewTask(taskId) {
+      try {
+        const data = await api(`/api/admin/tasks/${taskId}`);
+        const item = data.item;
+        const steps = data.steps || [];
+        document.getElementById('task-detail').textContent =
+          `任务 #${item.id}\n` +
+          `类型: ${item.task_type}\n` +
+          `状态: ${item.status}\n` +
+          `错误: ${item.error_message || '-'}\n\n` +
+          `步骤:\n` +
+          (steps.length
+            ? steps.map(step => `- [${step.status}] ${step.step_name} ${step.error_message ? `=> ${step.error_message}` : ''}`).join('\n')
+            : '暂无步骤记录');
+      } catch (err) {
+        document.getElementById('task-detail').textContent = `读取任务详情失败：${err.message}`;
+      }
+    }
+
+    async function retryTask(taskId) {
+      try {
+        await api(`/api/admin/tasks/${taskId}/retry`, { method: 'POST', body: JSON.stringify({}) });
+        await refreshAll();
+      } catch (err) {
+        document.getElementById('task-detail').textContent = `重试任务失败：${err.message}`;
+      }
+    }
+
+    async function cancelTask(taskId) {
+      try {
+        await api(`/api/admin/tasks/${taskId}/cancel`, { method: 'POST', body: JSON.stringify({}) });
+        await refreshAll();
+      } catch (err) {
+        document.getElementById('task-detail').textContent = `取消任务失败：${err.message}`;
+      }
+    }
+
+    refreshAll();
+  </script>
+  <script>
+    let editingAccountId = null;
+    let editingDeviceId = null;
+    let editingTemplateId = null;
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function deviceLabel(deviceId) {
+      if (!deviceId) {
+        return 'Unassigned';
+      }
+      const device = devices.find(item => String(item.id) === String(deviceId));
+      return device ? `${device.name} (#${device.id})` : `Device #${deviceId}`;
+    }
+
+    function renderJsonBlock(value) {
+      return `<pre>${escapeHtml(JSON.stringify(value ?? {}, null, 2))}</pre>`;
+    }
+
+    function setTaskDetail(html) {
+      document.getElementById('task-detail').innerHTML = html;
+    }
+
+    function getPrimaryButtonByAction(actionName) {
+      return document.querySelector(`button[onclick="${actionName}()"]`);
+    }
+
+    function ensureResetButton(actionName, resetFnName, label) {
+      const primary = getPrimaryButtonByAction(actionName);
+      if (!primary || primary.parentElement.querySelector(`button[data-reset-for="${actionName}"]`)) {
+        return;
+      }
+      const resetBtn = document.createElement('button');
+      resetBtn.className = 'btn secondary';
+      resetBtn.type = 'button';
+      resetBtn.dataset.resetFor = actionName;
+      resetBtn.textContent = label;
+      resetBtn.setAttribute('onclick', `${resetFnName}()`);
+      primary.parentElement.appendChild(resetBtn);
+    }
+
+    function syncFormActions() {
+      const accountBtn = getPrimaryButtonByAction('createAccount');
+      const deviceBtn = getPrimaryButtonByAction('createDevice');
+      const templateBtn = getPrimaryButtonByAction('createTemplate');
+
+      if (accountBtn) {
+        accountBtn.textContent = editingAccountId ? `Save Account #${editingAccountId}` : 'Create Account';
+      }
+      if (deviceBtn) {
+        deviceBtn.textContent = editingDeviceId ? `Save Device #${editingDeviceId}` : 'Create Device';
+      }
+      if (templateBtn) {
+        templateBtn.textContent = editingTemplateId ? `Save Template #${editingTemplateId}` : 'Create Template';
+      }
+    }
+
+    function resetAccountForm() {
+      editingAccountId = null;
+      document.getElementById('account-username').value = '';
+      document.getElementById('account-real-name').value = '';
+      document.getElementById('account-password').value = '';
+      document.getElementById('account-device').value = '';
+      syncFormActions();
+    }
+
+    function resetDeviceForm() {
+      editingDeviceId = null;
+      document.getElementById('device-name').value = '';
+      document.getElementById('device-type').value = 'mumu';
+      document.getElementById('device-mode').value = 'local';
+      document.getElementById('device-serial').value = '';
+      document.getElementById('device-emulator-index').value = '';
+      document.getElementById('device-status').value = 'idle';
+      syncFormActions();
+    }
+
+    function resetTemplateForm() {
+      editingTemplateId = null;
+      document.getElementById('template-name').value = '';
+      document.getElementById('template-account').value = accounts[0] ? String(accounts[0].id) : '';
+      document.getElementById('flag-fetch-coupon').checked = false;
+      document.getElementById('flag-get-position').checked = true;
+      document.getElementById('flag-fetch-ipo').checked = false;
+      document.getElementById('flag-subscribe-ipo').checked = false;
+      document.getElementById('template-cancel-codes').value = '';
+      document.getElementById('template-ipo-tasks').value = '';
+      syncFormActions();
+    }
+
+    function editAccount(accountId) {
+      const item = accounts.find(account => String(account.id) === String(accountId));
+      if (!item) {
+        return;
+      }
+      editingAccountId = item.id;
+      document.getElementById('account-username').value = item.username || '';
+      document.getElementById('account-real-name').value = item.real_name || '';
+      document.getElementById('account-password').value = '';
+      document.getElementById('account-device').value = item.device_id ? String(item.device_id) : '';
+      syncFormActions();
+    }
+
+    function editDevice(deviceId) {
+      const item = devices.find(device => String(device.id) === String(deviceId));
+      if (!item) {
+        return;
+      }
+      editingDeviceId = item.id;
+      document.getElementById('device-name').value = item.name || '';
+      document.getElementById('device-type').value = item.device_type || 'mumu';
+      document.getElementById('device-mode').value = item.mode || 'local';
+      document.getElementById('device-serial').value = item.serial || '';
+      document.getElementById('device-emulator-index').value = item.emulator_index ?? '';
+      document.getElementById('device-status').value = item.status || 'idle';
+      syncFormActions();
+    }
+
+    function editTemplate(templateId) {
+      const item = templates.find(template => String(template.id) === String(templateId));
+      if (!item) {
+        return;
+      }
+      editingTemplateId = item.id;
+      document.getElementById('template-name').value = item.name || '';
+      document.getElementById('template-account').value = item.account_id ? String(item.account_id) : '';
+      document.getElementById('flag-fetch-coupon').checked = Boolean(item.fetch_coupon);
+      document.getElementById('flag-get-position').checked = Boolean(item.get_position);
+      document.getElementById('flag-fetch-ipo').checked = Boolean(item.fetch_ipo);
+      document.getElementById('flag-subscribe-ipo').checked = Boolean(item.subscribe_ipo);
+      document.getElementById('template-cancel-codes').value = item.cancel_ipo_codes || '';
+      document.getElementById('template-ipo-tasks').value = (item.ipo_tasks || [])
+        .map(task => `${task.stock_code},${task.target_qty}`)
+        .join('\n');
+      syncFormActions();
+    }
+
+    fillSelect = function (selectId, items, labelKey, valueKey, includeEmpty = true) {
+      const el = document.getElementById(selectId);
+      const current = el.value;
+      const options = [];
+      if (includeEmpty) {
+        options.push('<option value="">Not selected</option>');
+      }
+      for (const item of items) {
+        options.push(`<option value="${item[valueKey]}">${escapeHtml(item[labelKey])}</option>`);
+      }
+      el.innerHTML = options.join('');
+      if ([...el.options].some(opt => opt.value === current)) {
+        el.value = current;
+      }
+    };
+
+    renderAccounts = function () {
+      const el = document.getElementById('accounts-list');
+      if (!accounts.length) {
+        el.innerHTML = '<div class="empty">No accounts yet.</div>';
+        return;
+      }
+      el.innerHTML = accounts.map(item => `
+        <div class="list-item">
+          <div class="list-item-head">
+            <div>
+              <div class="list-item-title">${escapeHtml(item.username)}</div>
+              <div class="sub">${escapeHtml(item.real_name || 'No real name')}${item.device_name ? ` / Device ${escapeHtml(item.device_name)}` : ''}</div>
+            </div>
+            ${item.enabled ? statusBadge('idle') : statusBadge('disabled')}
+          </div>
+          <div class="sub">ID: ${item.id} / Password: ${item.has_password ? 'configured' : 'missing'}</div>
+          <div class="actions">
+            <button class="btn secondary" onclick="editAccount(${item.id})">Edit</button>
+            <button class="btn warn" onclick="deleteAccount(${item.id})">Delete</button>
+          </div>
+        </div>
+      `).join('');
+    };
+
+    renderDevices = function () {
+      const el = document.getElementById('devices-list');
+      if (!devices.length) {
+        el.innerHTML = '<div class="empty">No devices yet.</div>';
+        return;
+      }
+      el.innerHTML = devices.map(item => `
+        <div class="list-item">
+          <div class="list-item-head">
+            <div>
+              <div class="list-item-title">${escapeHtml(item.name)}</div>
+              <div class="sub">${escapeHtml(item.device_type)} / ${escapeHtml(item.mode)}${item.serial ? ` / ${escapeHtml(item.serial)}` : ''}</div>
+            </div>
+            ${statusBadge(item.status)}
+          </div>
+          <div class="sub">ID: ${item.id}${item.emulator_index !== null && item.emulator_index !== undefined ? ` / Emulator: ${item.emulator_index}` : ''}</div>
+          <div class="sub">Current Task: ${item.current_task_id ? `#${item.current_task_id}` : 'Idle'}</div>
+          <div class="actions">
+            <button class="btn secondary" onclick="editDevice(${item.id})">Edit</button>
+            <button class="btn warn" onclick="deleteDevice(${item.id})">Delete</button>
+          </div>
+        </div>
+      `).join('');
+    };
+
+    renderTemplates = function () {
+      const el = document.getElementById('templates-list');
+      if (!templates.length) {
+        el.innerHTML = '<div class="empty">No templates yet.</div>';
+        return;
+      }
+      el.innerHTML = templates.map(item => `
+        <div class="list-item">
+          <div class="list-item-head">
+            <div>
+              <div class="list-item-title">${escapeHtml(item.name)}</div>
+              <div class="sub">${escapeHtml(item.username)}${item.real_name ? ` / ${escapeHtml(item.real_name)}` : ''}</div>
+            </div>
+            ${item.enabled ? statusBadge('success') : statusBadge('disabled')}
+          </div>
+          <div class="chips">
+            <span class="chip">coupon: ${String(item.fetch_coupon)}</span>
+            <span class="chip">position: ${String(item.get_position)}</span>
+            <span class="chip">ipo_fetch: ${String(item.fetch_ipo)}</span>
+            <span class="chip">ipo_sub: ${String(item.subscribe_ipo)}</span>
+          </div>
+          <div class="sub" style="margin-top:10px;">Cancel IPO Codes: ${escapeHtml(item.cancel_ipo_codes || '-')}</div>
+          <div class="sub">IPO Tasks: ${escapeHtml((item.ipo_tasks || []).map(t => `${t.stock_code}/${t.target_qty}`).join(', ') || 'None')}</div>
+          <div class="actions">
+            <button class="btn secondary" onclick="editTemplate(${item.id})">Edit</button>
+            <button class="btn warn" onclick="deleteTemplate(${item.id})">Delete</button>
+          </div>
+        </div>
+      `).join('');
+    };
+
+    renderTasks = function () {
+      const el = document.getElementById('tasks-list');
+      if (!tasks.length) {
+        el.innerHTML = '<div class="empty">No tasks yet.</div>';
+        return;
+      }
+      el.innerHTML = tasks.map(item => `
+        <div class="list-item">
+          <div class="list-item-head">
+            <div>
+              <div class="list-item-title">#${item.id} / ${escapeHtml(item.task_type)}</div>
+              <div class="sub">${escapeHtml(item.username)}${item.real_name ? ` / ${escapeHtml(item.real_name)}` : ''}</div>
+            </div>
+            ${statusBadge(item.status)}
+          </div>
+          <div class="sub">Priority: ${item.priority} / Created: ${escapeHtml(item.created_at || '-')}</div>
+          <div class="sub">Device: ${escapeHtml(deviceLabel(item.device_id))}</div>
+          <div class="actions">
+            <select id="task-device-${item.id}" class="inline-select">
+              <option value="">Auto select device</option>
+              ${devices.map(device => `<option value="${device.id}" ${String(item.device_id) === String(device.id) ? 'selected' : ''}>${escapeHtml(device.name)} (#${device.id})</option>`).join('')}
+            </select>
+            <button class="btn secondary" onclick="assignTask(${item.id})">Assign</button>
+            <button class="btn secondary" onclick="viewTask(${item.id})">Detail</button>
+            <button class="btn secondary" onclick="retryTask(${item.id})">Retry</button>
+            <button class="btn warn" onclick="cancelTask(${item.id})">Cancel</button>
+          </div>
+        </div>
+      `).join('');
+    };
+
+    refreshAll = async function () {
+      try {
+        await Promise.all([loadStats(), loadDevices(), loadAccounts(), loadTemplates(), loadTasks()]);
+      } catch (err) {
+        setTaskDetail(`<div class="detail-section"><div class="detail-title">Load failed</div><div>${escapeHtml(err.message)}</div></div>`);
+      }
+    };
+
+    createAccount = async function () {
+      try {
+        const password = document.getElementById('account-password').value.trim();
+        const payload = {
+          username: document.getElementById('account-username').value.trim(),
+          real_name: document.getElementById('account-real-name').value.trim(),
+          device_id: document.getElementById('account-device').value || null
+        };
+        if (password) {
+          payload.password = password;
+        }
+        const url = editingAccountId ? `/api/admin/accounts/${editingAccountId}` : '/api/admin/accounts';
+        const method = editingAccountId ? 'PUT' : 'POST';
+        await api(url, {
+          method,
+          body: JSON.stringify(payload)
+        });
+        resetAccountForm();
+        await refreshAll();
+      } catch (err) {
+        setTaskDetail(`<div class="detail-section"><div class="detail-title">${editingAccountId ? 'Update account failed' : 'Create account failed'}</div><div>${escapeHtml(err.message)}</div></div>`);
+      }
+    };
+
+    createDevice = async function () {
+      try {
+        const emulatorIndexRaw = document.getElementById('device-emulator-index').value.trim();
+        const payload = {
+          name: document.getElementById('device-name').value.trim(),
+          device_type: document.getElementById('device-type').value,
+          mode: document.getElementById('device-mode').value,
+          serial: document.getElementById('device-serial').value.trim(),
+          emulator_index: emulatorIndexRaw ? Number(emulatorIndexRaw) : null,
+          status: document.getElementById('device-status').value
+        };
+        const url = editingDeviceId ? `/api/admin/devices/${editingDeviceId}` : '/api/admin/devices';
+        const method = editingDeviceId ? 'PUT' : 'POST';
+        await api(url, {
+          method,
+          body: JSON.stringify(payload)
+        });
+        resetDeviceForm();
+        await refreshAll();
+      } catch (err) {
+        setTaskDetail(`<div class="detail-section"><div class="detail-title">${editingDeviceId ? 'Update device failed' : 'Create device failed'}</div><div>${escapeHtml(err.message)}</div></div>`);
+      }
+    };
+
+    createTemplate = async function () {
+      try {
+        const payload = {
+          name: document.getElementById('template-name').value.trim(),
+          account_id: Number(document.getElementById('template-account').value),
+          fetch_coupon: document.getElementById('flag-fetch-coupon').checked ? 1 : 0,
+          get_position: document.getElementById('flag-get-position').checked ? 1 : 0,
+          fetch_ipo: document.getElementById('flag-fetch-ipo').checked ? 1 : 0,
+          subscribe_ipo: document.getElementById('flag-subscribe-ipo').checked ? 1 : 0,
+          cancel_ipo_codes: document.getElementById('template-cancel-codes').value.trim(),
+          ipo_tasks: parseIpoTasks(document.getElementById('template-ipo-tasks').value)
+        };
+        const url = editingTemplateId ? `/api/admin/task-templates/${editingTemplateId}` : '/api/admin/task-templates';
+        const method = editingTemplateId ? 'PUT' : 'POST';
+        await api(url, {
+          method,
+          body: JSON.stringify(payload)
+        });
+        resetTemplateForm();
+        await refreshAll();
+      } catch (err) {
+        setTaskDetail(`<div class="detail-section"><div class="detail-title">${editingTemplateId ? 'Update template failed' : 'Create template failed'}</div><div>${escapeHtml(err.message)}</div></div>`);
+      }
+    };
+
+    createTask = async function () {
+      try {
+        const accountId = Number(document.getElementById('task-account').value);
+        const templateRaw = document.getElementById('task-template').value;
+        await api('/api/admin/tasks', {
+          method: 'POST',
+          body: JSON.stringify({
+            task_type: document.getElementById('task-type').value,
+            account_id: accountId,
+            template_id: templateRaw ? Number(templateRaw) : null,
+            priority: Number(document.getElementById('task-priority').value || 100)
+          })
+        });
+        await refreshAll();
+      } catch (err) {
+        setTaskDetail(`<div class="detail-section"><div class="detail-title">Create task failed</div><div>${escapeHtml(err.message)}</div></div>`);
+      }
+    };
+
+    viewTask = async function (taskId) {
+      try {
+        const data = await api(`/api/admin/tasks/${taskId}`);
+        const item = data.item;
+        const steps = data.steps || [];
+        const stepsHtml = steps.length
+          ? steps.map(step => `
+              <div class="step-item">
+                <div class="step-item-head">
+                  <span class="step-name">${escapeHtml(step.step_name)}</span>
+                  ${statusBadge(step.status)}
+                </div>
+                <div class="sub">${escapeHtml(step.created_at || '')}</div>
+                ${step.error_message ? `<div class="sub">Error: ${escapeHtml(step.error_message)}</div>` : ''}
+                ${renderJsonBlock(step.payload_json || {})}
+              </div>
+            `).join('')
+          : '<div class="empty">No task steps yet.</div>';
+
+        setTaskDetail(`
+          <div class="detail-section">
+            <div class="detail-title">Task #${item.id}</div>
+            <div class="detail-table">
+              <div class="key">Type</div><div>${escapeHtml(item.task_type)}</div>
+              <div class="key">Status</div><div>${statusBadge(item.status)}</div>
+              <div class="key">Account</div><div>${escapeHtml(item.username || '')}${item.real_name ? ` / ${escapeHtml(item.real_name)}` : ''}</div>
+              <div class="key">Device</div><div>${escapeHtml(deviceLabel(item.device_id))}</div>
+              <div class="key">Priority</div><div>${escapeHtml(item.priority)}</div>
+              <div class="key">Retry</div><div>${escapeHtml(item.retry_count)}</div>
+              <div class="key">Created</div><div>${escapeHtml(item.created_at || '-')}</div>
+              <div class="key">Started</div><div>${escapeHtml(item.started_at || '-')}</div>
+              <div class="key">Finished</div><div>${escapeHtml(item.finished_at || '-')}</div>
+              <div class="key">Error</div><div>${escapeHtml(item.error_message || '-')}</div>
+            </div>
+          </div>
+          <div class="detail-section">
+            <div class="detail-title">Context</div>
+            ${renderJsonBlock(item.context_json || {})}
+          </div>
+          <div class="detail-section">
+            <div class="detail-title">Result</div>
+            ${renderJsonBlock(item.result_json || {})}
+          </div>
+          <div class="detail-section">
+            <div class="detail-title">Steps</div>
+            <div class="step-list">${stepsHtml}</div>
+          </div>
+        `);
+      } catch (err) {
+        setTaskDetail(`<div class="detail-section"><div class="detail-title">Load task failed</div><div>${escapeHtml(err.message)}</div></div>`);
+      }
+    };
+
+    retryTask = async function (taskId) {
+      try {
+        await api(`/api/admin/tasks/${taskId}/retry`, { method: 'POST', body: JSON.stringify({}) });
+        await refreshAll();
+        await viewTask(taskId);
+      } catch (err) {
+        setTaskDetail(`<div class="detail-section"><div class="detail-title">Retry task failed</div><div>${escapeHtml(err.message)}</div></div>`);
+      }
+    };
+
+    cancelTask = async function (taskId) {
+      try {
+        await api(`/api/admin/tasks/${taskId}/cancel`, { method: 'POST', body: JSON.stringify({}) });
+        await refreshAll();
+        await viewTask(taskId);
+      } catch (err) {
+        setTaskDetail(`<div class="detail-section"><div class="detail-title">Cancel task failed</div><div>${escapeHtml(err.message)}</div></div>`);
+      }
+    };
+
+    async function assignTask(taskId) {
+      try {
+        const deviceIdRaw = document.getElementById(`task-device-${taskId}`).value;
+        await api(`/api/admin/tasks/${taskId}/assign`, {
+          method: 'POST',
+          body: JSON.stringify({
+            device_id: deviceIdRaw ? Number(deviceIdRaw) : null
+          })
+        });
+        await refreshAll();
+        await viewTask(taskId);
+      } catch (err) {
+        setTaskDetail(`<div class="detail-section"><div class="detail-title">Assign task failed</div><div>${escapeHtml(err.message)}</div></div>`);
+      }
+    }
+
+    async function deleteAccount(accountId) {
+      if (!window.confirm(`Delete account #${accountId}?`)) {
+        return;
+      }
+      try {
+        await api(`/api/admin/accounts/${accountId}`, { method: 'DELETE' });
+        if (editingAccountId === accountId) {
+          resetAccountForm();
+        }
+        await refreshAll();
+      } catch (err) {
+        setTaskDetail(`<div class="detail-section"><div class="detail-title">Delete account failed</div><div>${escapeHtml(err.message)}</div></div>`);
+      }
+    }
+
+    async function deleteDevice(deviceId) {
+      if (!window.confirm(`Delete device #${deviceId}?`)) {
+        return;
+      }
+      try {
+        await api(`/api/admin/devices/${deviceId}`, { method: 'DELETE' });
+        if (editingDeviceId === deviceId) {
+          resetDeviceForm();
+        }
+        await refreshAll();
+      } catch (err) {
+        setTaskDetail(`<div class="detail-section"><div class="detail-title">Delete device failed</div><div>${escapeHtml(err.message)}</div></div>`);
+      }
+    }
+
+    async function deleteTemplate(templateId) {
+      if (!window.confirm(`Delete template #${templateId}?`)) {
+        return;
+      }
+      try {
+        await api(`/api/admin/task-templates/${templateId}`, { method: 'DELETE' });
+        if (editingTemplateId === templateId) {
+          resetTemplateForm();
+        }
+        await refreshAll();
+      } catch (err) {
+        setTaskDetail(`<div class="detail-section"><div class="detail-title">Delete template failed</div><div>${escapeHtml(err.message)}</div></div>`);
+      }
+    }
+
+    ensureResetButton('createAccount', 'resetAccountForm', 'Reset');
+    ensureResetButton('createDevice', 'resetDeviceForm', 'Reset');
+    ensureResetButton('createTemplate', 'resetTemplateForm', 'Reset');
+    syncFormActions();
+    refreshAll();
+  </script>
+</body>
+
+</html>
