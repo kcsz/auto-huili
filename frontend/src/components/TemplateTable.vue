@@ -25,7 +25,7 @@ defineEmits<{
       <el-button text @click="$emit('refresh')">刷新</el-button>
     </div>
     <div class="section-body">
-      <el-table :data="templates" stripe>
+      <el-table :data="templates" stripe class="admin-list-table">
         <el-table-column prop="id" label="ID" width="72" />
         <el-table-column prop="name" label="模板名称" min-width="180" />
         <el-table-column label="账号" min-width="160">
@@ -34,7 +34,7 @@ defineEmits<{
         <el-table-column label="动作配置" min-width="260">
           <template #default="{ row }">
             <span class="meta-line">
-              优惠券={{ row.fetch_coupon }} / 持仓={{ row.get_position }} / IPO查询={{ row.fetch_ipo }} / IPO认购={{ row.subscribe_ipo }}
+              优惠券={{ row.fetch_coupon }} / 持仓={{ row.get_position }} / IPO 查询={{ row.fetch_ipo }} / IPO 认购={{ row.subscribe_ipo }}
             </span>
           </template>
         </el-table-column>

@@ -1,4 +1,4 @@
-"""
+﻿"""
 采集流程模块 - 账户数据采集编排
 """
 
@@ -39,7 +39,15 @@ from .position import navigate_to_position, get_data
 from .data import save_data
 from .watcher import setup_watchers
 from .coupon import fetch_coupons
-from .ipo import fetch_ipo_orders, fetch_ipo_snapshot, subscribe_ipo, cancel_ipo_orders, parse_order_list
+from .ipo import (
+    fetch_ipo_orders,
+    fetch_ipo_snapshot,
+    subscribe_ipo,
+    cancel_ipo_orders,
+    parse_order_list,
+    preview_ipo_subscription,
+    preview_ipo_cancellation,
+)
 
 # 登录锁超时：最多等待多少秒抢锁（超时则报错跳过，防止一个账户卡死拖垮所有线程）
 LOGIN_LOCK_TIMEOUT = int(os.getenv("LOGIN_LOCK_TIMEOUT", "300"))
@@ -657,6 +665,34 @@ def _run_task_collect(runtime_account, phase_callback=None):
     }
 
 
+def _with_collect_overrides(runtime_account, overrides: dict):
+    username, password = runtime_account[0], runtime_account[1]
+    real_name = runtime_account[2] if len(runtime_account) > 2 else ""
+    ipo_tasks = runtime_account[3] if len(runtime_account) > 3 else []
+    cfg_flags = dict(runtime_account[4] if len(runtime_account) > 4 and runtime_account[4] else {})
+    emu_index = runtime_account[5] if len(runtime_account) > 5 else 0
+    cfg_flags.update(overrides)
+    return (username, password, real_name, ipo_tasks, cfg_flags, emu_index)
+
+
+def _run_task_coupon_collect(runtime_account, phase_callback=None):
+    coupon_runtime_account = _with_collect_overrides(
+        runtime_account,
+        {
+            "fetch_coupon": True,
+            "get_position": False,
+            "fetch_ipo": False,
+            "subscribe_ipo": False,
+            "cancel_ipo": [],
+        },
+    )
+    _collect_single_runtime_account(coupon_runtime_account, phase_callback=phase_callback)
+    return {
+        "account": runtime_account[0],
+        "task_type": "coupon_collect",
+    }
+
+
 def _run_task_ipo(runtime_account, task_type: str, phase_callback=None):
     username, password = runtime_account[0], runtime_account[1]
     real_name = runtime_account[2] if len(runtime_account) > 2 else ""
@@ -720,6 +756,23 @@ def _run_task_ipo(runtime_account, task_type: str, phase_callback=None):
                 "result": result,
             }
 
+        if task_type == "ipo_cancel_preview":
+            target_codes = [str(item[0]).strip() for item in ipo_tasks if str(item[0]).strip()]
+            preview = preview_ipo_cancellation(d, target_codes)
+            _emit_task_phase(
+                phase_callback,
+                "task_collect_completed",
+                "success",
+                {"account": username, "task_type": task_type, "result_count": len(preview.get("results") or [])},
+            )
+            return {
+                "account": username,
+                "task_type": task_type,
+                "cancelled_codes": target_codes,
+                "preview": preview,
+                "submitted": False,
+            }
+
         if task_type == "ipo_subscribe":
             navigate_to_position(d)
             position_data = get_data(d)
@@ -753,6 +806,118 @@ def _run_task_ipo(runtime_account, task_type: str, phase_callback=None):
                 "results": results,
             }
 
+        if task_type == "ipo_preview":
+            navigate_to_position(d)
+            position_data = get_data(d)
+            cash_text = position_data.get("可用现金") or position_data.get("总现金结余") or "0"
+            try:
+                cash = float(str(cash_text).replace(",", "").replace("$", "").strip() or "0")
+            except Exception:
+                cash = 0.0
+
+            results = []
+            for stock_code, target_qty in ipo_tasks:
+                preview = preview_ipo_subscription(d, stock_code, cash, target_qty)
+                results.append(
+                    {
+                        "stock_code": stock_code,
+                        "target_qty": target_qty,
+                        "preview": preview,
+                    }
+                )
+            _emit_task_phase(
+                phase_callback,
+                "task_collect_completed",
+                "success",
+                {"account": username, "task_type": task_type, "result_count": len(results)},
+            )
+            return {
+                "account": username,
+                "task_type": task_type,
+                "cash": cash,
+                "results": results,
+                "submitted": False,
+            }
+
+        if task_type == "ipo_test_chain":
+            target_codes = [str(item[0]).strip() for item in ipo_tasks if str(item[0]).strip()]
+            navigate_to_position(d)
+            position_data = get_data(d)
+            cash_text = position_data.get("可用现金") or position_data.get("总现金结余") or "0"
+            try:
+                cash = float(str(cash_text).replace(",", "").replace("$", "").strip() or "0")
+            except Exception:
+                cash = 0.0
+
+            cancel_before = preview_ipo_cancellation(d, target_codes)
+
+            subscribe_preview_results = []
+            projected_orders = list(cancel_before.get("orders") or [])
+            for stock_code, target_qty in ipo_tasks:
+                preview = preview_ipo_subscription(d, stock_code, cash, target_qty)
+                subscribe_preview_results.append(
+                    {
+                        "stock_code": stock_code,
+                        "target_qty": target_qty,
+                        "preview": preview,
+                    }
+                )
+                if preview.get("ok") and int(preview.get("calculated_qty") or 0) > 0:
+                    projected_orders.append(
+                        {
+                            "代码": stock_code,
+                            "数量": str(preview.get("calculated_qty") or 0),
+                            "总额": str(round(float(preview.get("price") or 0) * int(preview.get("calculated_qty") or 0), 2)),
+                            "状态": "预演可申购",
+                            "成功": False,
+                            "来源": "链路预演",
+                        }
+                    )
+
+            cancel_after_results = []
+            for stock_code in target_codes:
+                matches = [
+                    order for order in projected_orders
+                    if str(order.get("代码", "")).strip() == str(stock_code).strip()
+                ]
+                active_matches = [
+                    order for order in matches
+                    if not any(flag in str(order.get("状态", "")).strip() for flag in ["已取消", "取消", "撤回", "失败"])
+                ]
+                cancel_after_results.append(
+                    {
+                        "stock_code": stock_code,
+                        "cancelable": bool(active_matches),
+                        "projected_status": str(active_matches[0].get("状态", "未找到")) if active_matches else "未找到",
+                        "projected_qty": str(active_matches[0].get("数量", "-")) if active_matches else "-",
+                        "message": "链路预演：若执行真实申购，下一步可继续发起撤单。"
+                        if active_matches
+                        else "链路预演：若当前结果成立，下一步无可撤单记录。",
+                    }
+                )
+
+            _emit_task_phase(
+                phase_callback,
+                "task_collect_completed",
+                "success",
+                {"account": username, "task_type": task_type, "result_count": len(subscribe_preview_results)},
+            )
+            return {
+                "account": username,
+                "task_type": task_type,
+                "cash": cash,
+                "submitted": False,
+                "chain_preview": {
+                    "cancel_before": cancel_before,
+                    "subscribe_preview": subscribe_preview_results,
+                    "cancel_after": {
+                        "ok": all(item["cancelable"] for item in cancel_after_results) if cancel_after_results else False,
+                        "submitted": False,
+                        "results": cancel_after_results,
+                    },
+                },
+            }
+
         raise RuntimeError(f"unsupported task type: {task_type}")
     finally:
         try:
@@ -771,7 +936,9 @@ def _execute_task_by_type(task: dict, runtime_account, phase_callback=None):
     task_type = str(task.get("task_type") or "collect").strip() or "collect"
     if task_type == "collect":
         return _run_task_collect(runtime_account, phase_callback=phase_callback)
-    if task_type in {"ipo_subscribe", "ipo_cancel"}:
+    if task_type == "coupon_collect":
+        return _run_task_coupon_collect(runtime_account, phase_callback=phase_callback)
+    if task_type in {"ipo_subscribe", "ipo_cancel", "ipo_preview", "ipo_cancel_preview", "ipo_test_chain"}:
         return _run_task_ipo(runtime_account, task_type, phase_callback=phase_callback)
     raise RuntimeError(f"unsupported task type: {task_type}")
 

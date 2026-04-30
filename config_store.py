@@ -39,6 +39,12 @@ TASK_TERMINAL_STATUSES = {
     TASK_STATUS_CANCELLED,
 }
 
+BATCH_STATUS_QUEUED = "queued"
+BATCH_STATUS_RUNNING = "running"
+BATCH_STATUS_SUCCESS = "success"
+BATCH_STATUS_FAILED = "failed"
+BATCH_STATUS_CANCELLED = "cancelled"
+
 
 @contextmanager
 def get_db():
@@ -82,6 +88,27 @@ def _split_csv(value: str) -> list[str] | None:
         return None
     items = [item.strip() for item in raw.split(",") if item.strip()]
     return items or None
+
+
+def _table_columns(db, table_name: str) -> set[str]:
+    columns = set()
+    for row in db.execute(f"PRAGMA table_info({table_name})").fetchall():
+        try:
+            columns.add(row["name"])
+        except Exception:
+            if len(row) > 1:
+                columns.add(row[1])
+    return columns
+
+
+def _parse_json_object(value) -> dict:
+    if isinstance(value, dict):
+        return value
+    try:
+        parsed = json.loads(value or "{}")
+    except Exception:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def init_config_tables():
@@ -158,12 +185,14 @@ def init_config_tables():
             """
             CREATE TABLE IF NOT EXISTS task_instances (
                 id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch_id      INTEGER,
                 task_type     TEXT NOT NULL DEFAULT 'collect',
                 account_id    INTEGER NOT NULL,
                 template_id   INTEGER,
                 device_id     INTEGER,
                 status        TEXT NOT NULL DEFAULT 'queued',
                 priority      INTEGER NOT NULL DEFAULT 100,
+                params_json   TEXT NOT NULL DEFAULT '{}',
                 context_json  TEXT NOT NULL DEFAULT '{}',
                 result_json   TEXT NOT NULL DEFAULT '{}',
                 error_message TEXT NOT NULL DEFAULT '',
@@ -173,9 +202,31 @@ def init_config_tables():
                 started_at    TEXT,
                 finished_at   TEXT,
                 updated_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(batch_id) REFERENCES task_batches(id),
                 FOREIGN KEY(account_id) REFERENCES accounts(id),
                 FOREIGN KEY(template_id) REFERENCES task_templates(id),
                 FOREIGN KEY(device_id) REFERENCES devices(id)
+            )
+            """
+        )
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS task_batches (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch_name    TEXT NOT NULL,
+                template_id   INTEGER,
+                template_type TEXT NOT NULL,
+                target_scope  TEXT NOT NULL DEFAULT 'single_account',
+                status        TEXT NOT NULL DEFAULT 'queued',
+                requested_by  TEXT NOT NULL DEFAULT 'system',
+                params_json   TEXT NOT NULL DEFAULT '{}',
+                summary_json  TEXT NOT NULL DEFAULT '{}',
+                error_message TEXT NOT NULL DEFAULT '',
+                created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                started_at    TEXT,
+                finished_at   TEXT,
+                updated_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(template_id) REFERENCES task_templates(id)
             )
             """
         )
@@ -206,10 +257,121 @@ def init_config_tables():
             except sqlite3.OperationalError as e:
                 if "duplicate column name" not in str(e).lower():
                     raise
+        template_columns = _table_columns(db, "task_templates")
+        for column_name, ddl in [
+            ("template_code", "ALTER TABLE task_templates ADD COLUMN template_code TEXT"),
+            ("template_type", "ALTER TABLE task_templates ADD COLUMN template_type TEXT NOT NULL DEFAULT 'collect'"),
+            ("description", "ALTER TABLE task_templates ADD COLUMN description TEXT NOT NULL DEFAULT ''"),
+            ("risk_level", "ALTER TABLE task_templates ADD COLUMN risk_level TEXT NOT NULL DEFAULT 'low'"),
+            ("scope_type", "ALTER TABLE task_templates ADD COLUMN scope_type TEXT NOT NULL DEFAULT 'single_or_batch'"),
+        ]:
+            if column_name not in template_columns:
+                try:
+                    db.execute(ddl)
+                except sqlite3.OperationalError as e:
+                    if "duplicate column name" not in str(e).lower():
+                        raise
+        task_instance_columns = _table_columns(db, "task_instances")
+        for column_name, ddl in [
+            ("batch_id", "ALTER TABLE task_instances ADD COLUMN batch_id INTEGER"),
+            ("params_json", "ALTER TABLE task_instances ADD COLUMN params_json TEXT NOT NULL DEFAULT '{}'"),
+        ]:
+            if column_name not in task_instance_columns:
+                try:
+                    db.execute(ddl)
+                except sqlite3.OperationalError as e:
+                    if "duplicate column name" not in str(e).lower():
+                        raise
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_task_templates_code ON task_templates(template_code)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_task_batches_status ON task_batches(status)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_task_batches_template_id ON task_batches(template_id)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_task_instances_batch_id ON task_instances(batch_id)")
+        db.execute(
+            """
+            UPDATE task_templates
+            SET template_type = CASE
+                WHEN task_type IN ('ipo_subscribe', 'ipo_preview') THEN 'ipo_subscribe'
+                WHEN task_type IN ('ipo_cancel', 'ipo_cancel_preview') THEN 'ipo_cancel'
+                WHEN task_type = 'coupon_collect' THEN 'coupon_collect'
+                WHEN task_type = 'grey_market_sell' THEN 'grey_market_sell'
+                ELSE 'collect'
+            END
+            WHERE template_type IS NULL OR TRIM(template_type) = ''
+            """
+        )
+        db.execute(
+            """
+            UPDATE task_templates
+            SET risk_level = CASE
+                WHEN template_type IN ('ipo_subscribe', 'ipo_cancel', 'grey_market_sell') THEN 'high'
+                ELSE 'low'
+            END
+            WHERE risk_level IS NULL OR TRIM(risk_level) = ''
+            """
+        )
+        db.execute(
+            """
+            UPDATE task_templates
+            SET scope_type = 'single_or_batch'
+            WHERE scope_type IS NULL OR TRIM(scope_type) = ''
+            """
+        )
+        db.execute(
+            """
+            UPDATE task_templates
+            SET template_code = LOWER(COALESCE(NULLIF(template_type, ''), 'collect')) || '_' || id
+            WHERE template_code IS NULL OR TRIM(template_code) = ''
+            """
+        )
+        db.execute(
+            """
+            UPDATE task_instances
+            SET params_json = '{}'
+            WHERE params_json IS NULL OR TRIM(params_json) = ''
+            """
+        )
+
+
+def _reconcile_stale_device_runtime_in_db(db) -> list[dict]:
+    rows = db.execute(
+        """
+        SELECT d.id AS device_id, d.name AS device_name, d.status AS device_status,
+               d.current_task_id, t.status AS task_status
+        FROM devices d
+        LEFT JOIN task_instances t ON t.id = d.current_task_id
+        WHERE d.current_task_id IS NOT NULL
+          AND (
+            t.id IS NULL
+            OR t.status IN ('success', 'failed', 'cancelled', 'error', 'done')
+          )
+        """
+    ).fetchall()
+    reconciled = []
+    for row in rows:
+        item = dict(row)
+        task_status = _normalize_task_status(item.get("task_status"))
+        next_status = "error" if task_status == TASK_STATUS_FAILED else "idle"
+        db.execute(
+            """
+            UPDATE devices
+            SET status = ?, current_task_id = NULL, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (next_status, item["device_id"]),
+        )
+        item["next_status"] = next_status
+        reconciled.append(item)
+    return reconciled
+
+
+def reconcile_stale_device_runtime() -> list[dict]:
+    with get_db() as db:
+        return _reconcile_stale_device_runtime_in_db(db)
 
 
 def list_devices() -> list[dict]:
     with get_db() as db:
+        _reconcile_stale_device_runtime_in_db(db)
         rows = db.execute(
             """
             SELECT id, name, serial, device_type, mode, emulator_index,
@@ -415,6 +577,7 @@ def list_task_templates() -> list[dict]:
             """
             SELECT t.id, t.name, t.account_id, t.task_type, t.fetch_coupon, t.get_position,
                    t.fetch_ipo, t.subscribe_ipo, t.cancel_ipo_codes, t.config_json,
+                   t.template_code, t.template_type, t.description, t.risk_level, t.scope_type,
                    t.enabled, t.created_at, t.updated_at,
                    a.username, a.real_name
             FROM task_templates t
@@ -438,6 +601,11 @@ def list_task_templates() -> list[dict]:
             item["ipo_tasks"] = [dict(ipo_row) for ipo_row in ipo_rows]
             result.append(item)
     return result
+
+
+def get_task_template(template_id: int) -> dict | None:
+    items = [item for item in list_task_templates() if item["id"] == template_id]
+    return items[0] if items else None
 
 
 def _replace_ipo_tasks(db, template_id: int, ipo_items: list[dict]):
@@ -540,6 +708,126 @@ def delete_task_template(template_id: int) -> bool:
         db.execute("DELETE FROM ipo_tasks WHERE template_id = ?", (template_id,))
         cur = db.execute("DELETE FROM task_templates WHERE id = ?", (template_id,))
     return cur.rowcount > 0
+
+
+def list_task_batches(limit: int = 200) -> list[dict]:
+    with get_db() as db:
+        rows = db.execute(
+            """
+            SELECT b.id, b.batch_name, b.template_id, b.template_type, b.target_scope,
+                   b.status, b.requested_by, b.params_json, b.summary_json,
+                   b.error_message, b.created_at, b.started_at, b.finished_at, b.updated_at,
+                   t.name AS template_name, t.risk_level
+            FROM task_batches b
+            LEFT JOIN task_templates t ON t.id = b.template_id
+            ORDER BY b.id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    items = []
+    for row in rows:
+        item = _row_to_dict(row)
+        item["params"] = _parse_json_object(item.get("params_json"))
+        item["summary"] = _parse_json_object(item.get("summary_json"))
+        items.append(item)
+    return items
+
+
+def get_task_batch(batch_id: int) -> dict | None:
+    items = [item for item in list_task_batches(limit=1000) if item["id"] == batch_id]
+    return items[0] if items else None
+
+
+def create_task_batch(payload: dict) -> dict:
+    with get_db() as db:
+        cur = db.execute(
+            """
+            INSERT INTO task_batches
+                (batch_name, template_id, template_type, target_scope, status,
+                 requested_by, params_json, summary_json, error_message, started_at, finished_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(payload.get("batch_name") or "").strip() or "未命名批次",
+                payload.get("template_id"),
+                str(payload.get("template_type") or "collect").strip() or "collect",
+                str(payload.get("target_scope") or "single_account").strip() or "single_account",
+                str(payload.get("status") or BATCH_STATUS_QUEUED).strip() or BATCH_STATUS_QUEUED,
+                str(payload.get("requested_by") or "system").strip() or "system",
+                json.dumps(payload.get("params") or {}, ensure_ascii=False),
+                json.dumps(payload.get("summary") or {}, ensure_ascii=False),
+                str(payload.get("error_message") or "").strip(),
+                payload.get("started_at"),
+                payload.get("finished_at"),
+            ),
+        )
+        batch_id = cur.lastrowid
+    return get_task_batch(batch_id)
+
+
+def update_task_batch(batch_id: int, payload: dict) -> dict | None:
+    with get_db() as db:
+        current = db.execute("SELECT * FROM task_batches WHERE id = ?", (batch_id,)).fetchone()
+        if not current:
+            return None
+        current = dict(current)
+        params_value = payload.get("params")
+        summary_value = payload.get("summary")
+        db.execute(
+            """
+            UPDATE task_batches
+            SET batch_name = ?, template_id = ?, template_type = ?, target_scope = ?, status = ?,
+                requested_by = ?, params_json = ?, summary_json = ?, error_message = ?,
+                started_at = ?, finished_at = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (
+                str(payload.get("batch_name", current["batch_name"]) or "").strip() or "未命名批次",
+                payload.get("template_id", current["template_id"]),
+                str(payload.get("template_type", current["template_type"]) or "collect").strip() or "collect",
+                str(payload.get("target_scope", current["target_scope"]) or "single_account").strip() or "single_account",
+                str(payload.get("status", current["status"]) or BATCH_STATUS_QUEUED).strip() or BATCH_STATUS_QUEUED,
+                str(payload.get("requested_by", current["requested_by"]) or "system").strip() or "system",
+                json.dumps(params_value if params_value is not None else _parse_json_object(current.get("params_json")), ensure_ascii=False),
+                json.dumps(summary_value if summary_value is not None else _parse_json_object(current.get("summary_json")), ensure_ascii=False),
+                str(payload.get("error_message", current["error_message"]) or "").strip(),
+                payload.get("started_at", current["started_at"]),
+                payload.get("finished_at", current["finished_at"]),
+                batch_id,
+            ),
+        )
+    return get_task_batch(batch_id)
+
+
+def list_batch_task_instances(batch_id: int) -> list[dict]:
+    return list_task_instances(limit=1000, batch_id=batch_id)
+
+
+def refresh_task_batch_summary(batch_id: int) -> dict | None:
+    items = list_batch_task_instances(batch_id)
+    if not items:
+        return update_task_batch(batch_id, {"summary": {"total": 0}})
+    summary = {
+        "total": len(items),
+        "queued": sum(1 for item in items if item["status"] == TASK_STATUS_QUEUED),
+        "assigned": sum(1 for item in items if item["status"] == TASK_STATUS_ASSIGNED),
+        "running": sum(1 for item in items if item["status"] in {TASK_STATUS_RUNNING, TASK_STATUS_SAVING_RESULT}),
+        "success": sum(1 for item in items if item["status"] == TASK_STATUS_SUCCESS),
+        "failed": sum(1 for item in items if item["status"] == TASK_STATUS_FAILED),
+        "cancelled": sum(1 for item in items if item["status"] == TASK_STATUS_CANCELLED),
+    }
+    if summary["running"] > 0:
+        status = BATCH_STATUS_RUNNING
+    elif summary["failed"] > 0 and summary["success"] == 0 and summary["queued"] == 0 and summary["assigned"] == 0:
+        status = BATCH_STATUS_FAILED
+    elif summary["cancelled"] == summary["total"]:
+        status = BATCH_STATUS_CANCELLED
+    elif summary["success"] + summary["cancelled"] == summary["total"]:
+        status = BATCH_STATUS_SUCCESS
+    else:
+        status = BATCH_STATUS_QUEUED
+    return update_task_batch(batch_id, {"summary": summary, "status": status})
 
 
 def fetch_runtime_accounts() -> list[tuple]:
@@ -699,23 +987,43 @@ def get_runtime_account(account_id: int, template_id: int | None = None) -> tupl
         )
 
 
-def list_task_instances(limit: int = 200) -> list[dict]:
+def list_task_instances(limit: int = 200, batch_id: int | None = None, account_id: int | None = None, status: str | None = None) -> list[dict]:
     with get_db() as db:
+        clauses = []
+        params = []
+        if batch_id is not None:
+            clauses.append("t.batch_id = ?")
+            params.append(batch_id)
+        if account_id is not None:
+            clauses.append("t.account_id = ?")
+            params.append(account_id)
+        if status:
+            clauses.append("t.status = ?")
+            params.append(str(status).strip())
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = db.execute(
-            """
-            SELECT t.id, t.task_type, t.account_id, t.template_id, t.device_id, t.status,
-                   t.priority, t.context_json, t.result_json, t.error_message,
+            f"""
+            SELECT t.id, t.batch_id, t.task_type, t.account_id, t.template_id, t.device_id, t.status,
+                   t.priority, t.params_json, t.context_json, t.result_json, t.error_message,
                    t.retry_count, t.requested_by, t.created_at, t.started_at,
                    t.finished_at, t.updated_at,
                    a.username, a.real_name
             FROM task_instances t
             INNER JOIN accounts a ON a.id = t.account_id
+            {where_sql}
             ORDER BY t.priority ASC, t.id DESC
             LIMIT ?
             """,
-            (limit,),
+            (*params, limit),
         ).fetchall()
-    return [_row_to_dict(row) for row in rows]
+    items = []
+    for row in rows:
+        item = _row_to_dict(row)
+        item["params"] = _parse_json_object(item.get("params_json"))
+        item["context_json"] = _parse_json_object(item.get("context_json"))
+        item["result_json"] = _parse_json_object(item.get("result_json"))
+        items.append(item)
+    return items
 
 
 def get_task_instance(task_id: int) -> dict | None:
@@ -742,17 +1050,19 @@ def create_task_instance(payload: dict) -> dict:
         cur = db.execute(
             """
             INSERT INTO task_instances
-                (task_type, account_id, template_id, device_id, status, priority,
-                 context_json, result_json, error_message, retry_count, requested_by)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (batch_id, task_type, account_id, template_id, device_id, status, priority,
+                 params_json, context_json, result_json, error_message, retry_count, requested_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                payload.get("batch_id"),
                 str(payload.get("task_type") or "collect").strip() or "collect",
                 payload.get("account_id"),
                 payload.get("template_id"),
                 payload.get("device_id"),
                 str(payload.get("status") or "queued").strip() or "queued",
                 int(payload.get("priority", 100)),
+                json.dumps(payload.get("params") or {}, ensure_ascii=False),
                 json.dumps(payload.get("context") or {}, ensure_ascii=False),
                 json.dumps(payload.get("result") or {}, ensure_ascii=False),
                 str(payload.get("error_message") or "").strip(),
@@ -761,7 +1071,37 @@ def create_task_instance(payload: dict) -> dict:
             ),
         )
         task_id = cur.lastrowid
-    return get_task_instance(task_id)
+    item = get_task_instance(task_id)
+    batch_id = payload.get("batch_id")
+    if batch_id:
+        refresh_task_batch_summary(int(batch_id))
+    return item
+
+
+def create_task_instances_for_batch(batch_id: int, account_ids: list[int], payload: dict) -> list[dict]:
+    items = []
+    for account_id in account_ids:
+        item = create_task_instance(
+            {
+                "batch_id": batch_id,
+                "task_type": payload.get("task_type") or payload.get("template_type") or "collect",
+                "account_id": account_id,
+                "template_id": payload.get("template_id"),
+                "device_id": payload.get("device_id"),
+                "status": payload.get("status", TASK_STATUS_QUEUED),
+                "priority": payload.get("priority", 100),
+                "params": payload.get("params") or {},
+                "context": payload.get("context") or {},
+                "result": payload.get("result") or {},
+                "error_message": payload.get("error_message") or "",
+                "retry_count": payload.get("retry_count", 0),
+                "requested_by": payload.get("requested_by", "system"),
+            }
+        )
+        if item:
+            items.append(item)
+    refresh_task_batch_summary(batch_id)
+    return items
 
 
 def update_task_instance(task_id: int, payload: dict) -> dict | None:
@@ -770,26 +1110,28 @@ def update_task_instance(task_id: int, payload: dict) -> dict | None:
         if not current:
             return None
         current = dict(current)
+        params_value = payload.get("params")
         context_value = payload.get("context")
         result_value = payload.get("result")
         db.execute(
             """
             UPDATE task_instances
-            SET task_type = ?, account_id = ?, template_id = ?, device_id = ?, status = ?,
-                priority = ?, context_json = ?, result_json = ?, error_message = ?,
-                retry_count = ?, requested_by = ?, started_at = ?, finished_at = ?,
-                updated_at = CURRENT_TIMESTAMP
+            SET batch_id = ?, task_type = ?, account_id = ?, template_id = ?, device_id = ?, status = ?,
+                priority = ?, params_json = ?, context_json = ?, result_json = ?, error_message = ?,
+                retry_count = ?, requested_by = ?, started_at = ?, finished_at = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
             """,
             (
+                payload.get("batch_id", current.get("batch_id")),
                 str(payload.get("task_type", current["task_type"]) or "collect").strip() or "collect",
                 payload.get("account_id", current["account_id"]),
                 payload.get("template_id", current["template_id"]),
                 payload.get("device_id", current["device_id"]),
                 str(payload.get("status", current["status"]) or "queued").strip() or "queued",
                 int(payload.get("priority", current["priority"])),
-                json.dumps(context_value if context_value is not None else json.loads(current["context_json"] or "{}"), ensure_ascii=False),
-                json.dumps(result_value if result_value is not None else json.loads(current["result_json"] or "{}"), ensure_ascii=False),
+                json.dumps(params_value if params_value is not None else _parse_json_object(current.get("params_json")), ensure_ascii=False),
+                json.dumps(context_value if context_value is not None else _parse_json_object(current.get("context_json")), ensure_ascii=False),
+                json.dumps(result_value if result_value is not None else _parse_json_object(current.get("result_json")), ensure_ascii=False),
                 str(payload.get("error_message", current["error_message"]) or "").strip(),
                 int(payload.get("retry_count", current["retry_count"])),
                 str(payload.get("requested_by", current["requested_by"]) or "system").strip() or "system",
@@ -798,7 +1140,11 @@ def update_task_instance(task_id: int, payload: dict) -> dict | None:
                 task_id,
             ),
         )
-    return get_task_instance(task_id)
+    item = get_task_instance(task_id)
+    batch_id = payload.get("batch_id", current.get("batch_id"))
+    if batch_id:
+        refresh_task_batch_summary(int(batch_id))
+    return item
 
 
 def append_task_step(task_id: int, step_name: str, status: str, payload: dict | None = None, error_message: str = "") -> dict:
@@ -955,6 +1301,7 @@ def mark_task_assigned(task_id: int, device_id: int | None = None) -> dict | Non
 
 def acquire_device_for_task(task_id: int, preferred_device_id: int | None = None, account_id: int | None = None) -> dict | None:
     with get_db() as db:
+        _reconcile_stale_device_runtime_in_db(db)
         candidates = []
         if preferred_device_id:
             candidates.append(preferred_device_id)

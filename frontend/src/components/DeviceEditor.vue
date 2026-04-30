@@ -51,20 +51,20 @@ const isMumuMode = computed(() => props.form.device_type === "mumu");
           type="info"
           :closable="false"
           show-icon
-          title="MuMu 模式推荐只维护 emulator_index，serial 可以留空。"
+          title="MuMu 模式建议优先维护 emulator_index，serial 一般可以留空。"
         />
         <el-alert
           v-else
           type="warning"
           :closable="false"
           show-icon
-          title="Android 真机或远程设备需要填写 serial。"
+          title="Android 真机或远程设备通常需要填写 serial。"
         />
 
         <el-form-item label="Serial">
           <el-input
             v-model="form.serial"
-            :placeholder="isMumuMode ? 'MuMu 模式一般可留空' : '例如：127.0.0.1:7555'"
+            :placeholder="isMumuMode ? 'MuMu 模式下一般可留空' : '例如：127.0.0.1:7555'"
           />
         </el-form-item>
 

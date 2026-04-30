@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, proxyRefs, ref, watch } from "vue";
+import { computed, nextTick, onMounted, proxyRefs, ref, watch } from "vue";
 import AccountEditor from "./components/AccountEditor.vue";
 import AccountTable from "./components/AccountTable.vue";
 import DeviceEditor from "./components/DeviceEditor.vue";
 import DeviceTable from "./components/DeviceTable.vue";
+import BatchTaskCreator from "./components/BatchTaskCreator.vue";
 import LauncherPanel from "./components/LauncherPanel.vue";
 import TaskCenter from "./components/TaskCenter.vue";
 import TaskCreator from "./components/TaskCreator.vue";
@@ -13,18 +14,44 @@ import TemplateTable from "./components/TemplateTable.vue";
 import { useAdminConsole } from "./composables/useAdminConsole";
 
 const admin = proxyRefs(useAdminConsole());
-const activePanel = ref("launcher");
+type WorkspacePanel = "launcher" | "tasks" | "accounts" | "devices" | "templates";
+
+const activePanel = ref<WorkspacePanel>("launcher");
+const workspacePanelRef = ref<HTMLElement | null>(null);
 const APP_PANEL_STORAGE_KEY = "auto_huili_active_panel";
 const TASK_CENTER_STORAGE_KEY = "auto_huili_task_center_preferences";
 const APP_THEME_STORAGE_KEY = "auto_huili_admin_theme";
 
 const panelOptions = [
   { label: "启动台", value: "launcher" },
-  { label: "任务中心", value: "tasks" },
-  { label: "账号管理", value: "accounts" },
-  { label: "设备管理", value: "devices" },
-  { label: "模板管理", value: "templates" },
+  { label: "任务", value: "tasks" },
+  { label: "账号", value: "accounts" },
+  { label: "设备", value: "devices" },
+  { label: "模板", value: "templates" },
 ];
+
+const panelMeta: Record<WorkspacePanel, { title: string; description: string }> = {
+  launcher: {
+    title: "启动台",
+    description: "先确认环境、设备和 Worker 状态，再决定是准备设备还是直接下发任务。",
+  },
+  tasks: {
+    title: "任务",
+    description: "这里集中创建任务、观察执行进度、处理异常和做批量操作。",
+  },
+  accounts: {
+    title: "账号",
+    description: "维护账号、密码和默认设备绑定，确保任务创建时可以自动带出配置。",
+  },
+  devices: {
+    title: "设备",
+    description: "查看设备健康度、修复建议和占用状态，适合先排掉设备侧问题。",
+  },
+  templates: {
+    title: "模板",
+    description: "统一维护采集模板和 IPO 参数，让日常执行尽量不再依赖 Excel。",
+  },
+};
 
 const themeOptions = [
   { label: "夜航蓝", value: "midnight", swatch: "linear-gradient(135deg, #4361ee 0%, #0b1020 100%)" },
@@ -135,6 +162,8 @@ const homepageDispatchFocus = computed(() => {
   }
   return top;
 });
+
+const currentPanelMeta = computed(() => panelMeta[activePanel.value]);
 
 function getTodayDispatchTasks(mode: "waitingWorker" | "needDevice" | "actionableNow" | "manualAttention" | "retryable") {
   const todayKey = admin.todayExecutionSummary.dateLabel;
@@ -371,27 +400,47 @@ const showSecondaryInsights = computed(
     deviceAlertSummary.value.length > 0,
 );
 
+function scrollToWorkspacePanel() {
+  window.requestAnimationFrame(() => {
+    if (!workspacePanelRef.value) return;
+    const top = workspacePanelRef.value.getBoundingClientRect().top + window.scrollY - 20;
+    window.scrollTo({
+      top: Math.max(top, 0),
+      behavior: "auto",
+    });
+  });
+}
+
+function setActivePanel(panel: WorkspacePanel, options?: { scrollToWorkspace?: boolean }) {
+  activePanel.value = panel;
+  if (options?.scrollToWorkspace) {
+    nextTick(() => {
+      scrollToWorkspacePanel();
+    });
+  }
+}
+
 function openTodayFailedTask(task: (typeof admin.tasks)[number]) {
-  activePanel.value = "tasks";
+  setActivePanel("tasks", { scrollToWorkspace: true });
   admin.openTaskDetail(task);
 }
 
 function retryTodayFailedTask(task: (typeof admin.tasks)[number]) {
-  activePanel.value = "tasks";
+  setActivePanel("tasks", { scrollToWorkspace: true });
   admin.runTaskAction("retry", task);
 }
 
 function recoverTodayFailedTaskDevice(task: (typeof admin.tasks)[number]) {
   if (!task.device_id) {
-    activePanel.value = "devices";
+    setActivePanel("devices", { scrollToWorkspace: true });
     return;
   }
   const device = (admin.devices || []).find((item) => item.id === task.device_id);
   if (!device) {
-    activePanel.value = "devices";
+    setActivePanel("devices", { scrollToWorkspace: true });
     return;
   }
-  activePanel.value = "devices";
+  setActivePanel("devices", { scrollToWorkspace: true });
   admin.resetDeviceIdle(device);
 }
 
@@ -445,29 +494,29 @@ function retryAllTodayFailedTasks() {
       Boolean(item.allowed_actions?.retry)
     );
   });
-  activePanel.value = "tasks";
+  setActivePanel("tasks", { scrollToWorkspace: true });
   admin.runTaskBatchActionDetailed("retry", retryableTasks);
 }
 
 function resetAlertDevice(deviceId: number) {
   const device = (admin.devices || []).find((item) => item.id === deviceId);
   if (!device) return;
-  activePanel.value = "devices";
+  setActivePanel("devices", { scrollToWorkspace: true });
   admin.resetDeviceIdle(device);
 }
 
 function recoverAllAlertDevices() {
   const devices = (admin.devices || []).filter((item) => ["offline", "error", "busy"].includes(item.status));
   if (!devices.length) {
-    activePanel.value = "devices";
+    setActivePanel("devices", { scrollToWorkspace: true });
     return;
   }
-  activePanel.value = "devices";
+  setActivePanel("devices", { scrollToWorkspace: true });
   admin.resetDevicesIdle(devices);
 }
 
-function openPanel(panel: string) {
-  activePanel.value = panel;
+function openPanel(panel: WorkspacePanel, options?: { scrollToWorkspace?: boolean }) {
+  setActivePanel(panel, { scrollToWorkspace: options?.scrollToWorkspace ?? true });
 }
 
 function openTaskCenterWithFilter(riskFilter: string, sortMode = "attention") {
@@ -478,7 +527,7 @@ function openTaskCenterWithFilter(riskFilter: string, sortMode = "attention") {
       sortMode,
     }),
   );
-  activePanel.value = "tasks";
+  setActivePanel("tasks", { scrollToWorkspace: true });
 }
 
 function executionSegmentFilterValue(label: string) {
@@ -487,32 +536,32 @@ function executionSegmentFilterValue(label: string) {
 
 function runHomepageAction(action: string) {
   if (action === "prepare-devices") {
-    activePanel.value = "launcher";
+    setActivePanel("launcher", { scrollToWorkspace: true });
     admin.prepareLauncherDevices();
     return;
   }
   if (action === "create-default-template") {
-    activePanel.value = "launcher";
+    setActivePanel("launcher", { scrollToWorkspace: true });
     admin.createDefaultTemplateQuick();
     return;
   }
   if (action === "create-sample-task") {
-    activePanel.value = "launcher";
+    setActivePanel("launcher", { scrollToWorkspace: true });
     admin.createSampleTaskQuick();
     return;
   }
   if (action === "guided-launch") {
-    activePanel.value = "launcher";
+    setActivePanel("launcher", { scrollToWorkspace: true });
     admin.runGuidedLaunch();
     return;
   }
   if (action === "start-worker") {
-    activePanel.value = "launcher";
+    setActivePanel("launcher", { scrollToWorkspace: true });
     admin.startWorker();
     return;
   }
   if (action === "start-stack") {
-    activePanel.value = "launcher";
+    setActivePanel("launcher", { scrollToWorkspace: true });
     admin.startStack();
   }
 }
@@ -525,7 +574,7 @@ function runHomepageDispatchFocusAction() {
   }
 
   if (focus.label === "等待 Worker") {
-    activePanel.value = "launcher";
+    setActivePanel("launcher", { scrollToWorkspace: true });
     admin.startWorker();
     return;
   }
@@ -538,7 +587,7 @@ function runHomepageDispatchFocusAction() {
     const startTasks = tasks.filter((item) => item.allowed_actions?.start);
     const savingResultTasks = tasks.filter((item) => item.allowed_actions?.saving_result);
     const finishSuccessTasks = tasks.filter((item) => item.allowed_actions?.finish_success);
-    activePanel.value = "tasks";
+    setActivePanel("tasks", { scrollToWorkspace: true });
     if (startTasks.length) {
       admin.runTaskBatchCommandDetailed("start", startTasks);
       return;
@@ -554,12 +603,12 @@ function runHomepageDispatchFocusAction() {
     return;
   }
   if (focus.label === "待人工处理") {
-    activePanel.value = "tasks";
+    setActivePanel("tasks", { scrollToWorkspace: true });
     admin.runTaskBatchCommandDetailed("finish_failed", getTodayDispatchTasks("manualAttention"));
     return;
   }
   if (focus.label === "可重试") {
-    activePanel.value = "tasks";
+    setActivePanel("tasks", { scrollToWorkspace: true });
     admin.runTaskBatchActionDetailed("retry", getTodayDispatchTasks("retryable"));
     return;
   }
@@ -792,40 +841,6 @@ watch(currentTheme, (value) => {
         </div>
       </div>
 
-      <div class="panel dashboard-panel">
-        <div class="section-head">
-          <h2>快速开始</h2>
-          <el-tag type="info">3 步</el-tag>
-        </div>
-        <div class="section-body preflight-body">
-          <div class="warning-list compact-flow-list">
-            <div v-for="item in quickFlow.slice(0, 3)" :key="item" class="suggestion-item">{{ item }}</div>
-          </div>
-          <div class="quick-entry-grid">
-            <el-button type="primary" @click="openPanel('launcher')">打开启动台</el-button>
-            <el-button @click="openPanel('tasks')">去任务中心</el-button>
-            <el-button @click="openPanel('accounts')">录入账号</el-button>
-            <el-button @click="openPanel('devices')">管理设备</el-button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="panel dashboard-panel dashboard-actions-panel">
-      <div class="section-head">
-        <h2>首页快速操作</h2>
-        <el-tag type="info">常用动作</el-tag>
-      </div>
-      <div class="section-body">
-        <div class="quick-entry-grid quick-action-grid">
-          <el-button type="primary" @click="runHomepageAction('guided-launch')">一键预检并启动</el-button>
-          <el-button type="success" @click="runHomepageAction('start-worker')">启动 Worker</el-button>
-          <el-button @click="runHomepageAction('start-stack')">启动服务栈</el-button>
-          <el-button type="warning" @click="runHomepageAction('prepare-devices')">一键准备设备</el-button>
-          <el-button @click="runHomepageAction('create-default-template')">创建默认模板</el-button>
-          <el-button @click="runHomepageAction('create-sample-task')">创建示例任务</el-button>
-        </div>
-      </div>
     </div>
 
     <div v-if="showSecondaryInsights" class="dashboard-grid dashboard-grid-secondary">
@@ -1007,9 +1022,15 @@ watch(currentTheme, (value) => {
       </div>
     </div>
 
-    <div class="panel workspace-panel">
+    <div ref="workspacePanelRef" class="panel workspace-panel">
       <div class="workspace-head">
-        <el-segmented v-model="activePanel" :options="panelOptions" />
+        <div class="workspace-nav-shell">
+          <el-segmented v-model="activePanel" :options="panelOptions" />
+          <div class="workspace-nav-meta">
+            <strong>{{ currentPanelMeta.title }}</strong>
+            <span>{{ currentPanelMeta.description }}</span>
+          </div>
+        </div>
       </div>
 
       <div v-if="activePanel === 'launcher'" class="workspace-grid">
@@ -1031,7 +1052,7 @@ watch(currentTheme, (value) => {
             @guided-launch="admin.runGuidedLaunch"
             @start-stack="admin.startStack"
             @prepare-devices="admin.prepareLauncherDevices"
-            @open-panel="(panel) => (activePanel = panel)"
+            @open-panel="openPanel"
             @import-excel="admin.importExcelToDbQuick"
             @create-default-template="admin.createDefaultTemplateQuick"
             @create-sample-task="admin.createSampleTaskQuick"
@@ -1049,6 +1070,14 @@ watch(currentTheme, (value) => {
 
       <div v-else-if="activePanel === 'tasks'" class="workspace-grid task-workspace">
         <div class="left-stack">
+          <BatchTaskCreator
+            :form="admin.batchTaskForm"
+            :templates="admin.templates"
+            :account-count="admin.accounts.length"
+            :ready-template-count="admin.readyTemplateCount"
+            @submit="admin.submitBatchTask"
+            @submit-and-run="admin.submitBatchTaskAndRun"
+          />
           <TaskCreator
             :form="admin.taskForm"
             :accounts="admin.accounts"
@@ -1062,6 +1091,8 @@ watch(currentTheme, (value) => {
         </div>
         <div class="right-stack">
           <TaskCenter
+            :accounts="admin.accounts"
+            :batches="admin.taskBatches"
             :tasks="admin.tasks"
             :devices="admin.devices"
             :highlighted-task-id="admin.highlightedTaskId"

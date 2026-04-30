@@ -11,21 +11,49 @@ import type {
   PreflightSummary,
   SetupEnvSummary,
   TaskDetailResponse,
+  TaskBatch,
   TaskItem,
   TaskSummary,
   TaskTemplate,
 } from "../types";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
+  const normalizedUrl = /^https?:\/\//i.test(url) || url.startsWith("/") ? url : `/${url}`;
+  const response = await fetch(normalizedUrl, {
     headers: {
       "Content-Type": "application/json",
     },
     ...init,
   });
-  const data = (await response.json()) as T & { success?: boolean; error?: string };
-  if (!response.ok || data.success === false) {
-    throw new Error(data.error || `请求失败：${response.status}`);
+
+  const contentType = response.headers.get("content-type") || "";
+  const rawText = await response.text();
+
+  let data: (T & { success?: boolean; error?: string }) | null = null;
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as T & { success?: boolean; error?: string };
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!response.ok) {
+    if (data?.error) {
+      throw new Error(`${normalizedUrl} -> ${data.error}`);
+    }
+    if (!contentType.includes("application/json")) {
+      const shortText = rawText.replace(/\s+/g, " ").trim().slice(0, 160);
+      throw new Error(`${normalizedUrl} -> 接口返回了非 JSON 内容，状态 ${response.status}${shortText ? `：${shortText}` : ""}`);
+    }
+    throw new Error(`${normalizedUrl} -> 请求失败：${response.status}`);
+  }
+
+  if (!data) {
+    throw new Error(`${normalizedUrl} -> 接口返回内容无法解析，请刷新页面后重试`);
+  }
+  if (data.success === false) {
+    throw new Error(`${normalizedUrl} -> ${data.error || "接口返回失败"}`);
   }
   return data;
 }
@@ -93,6 +121,36 @@ export const adminApi = {
     }),
   deleteTemplate: (id: number) =>
     request<{ success: boolean }>(`/api/admin/task-templates/${id}`, { method: "DELETE" }),
+
+  getTaskBatches: () => request<ApiListResponse<TaskBatch>>("/api/admin/task-batches"),
+  getTaskBatch: (id: number) =>
+    request<{
+      success: boolean;
+      item: TaskBatch;
+      tasks: TaskItem[];
+    }>(`/api/admin/task-batches/${id}`),
+  createTaskBatch: (payload: Record<string, unknown>) =>
+    request<{
+      success: boolean;
+      item: TaskBatch;
+      tasks: TaskItem[];
+      skipped_account_ids?: number[];
+    }>("/api/admin/task-batches", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  createTaskBatchAndStart: (payload: Record<string, unknown>) =>
+    request<{
+      success: boolean;
+      item: TaskBatch;
+      tasks: TaskItem[];
+      skipped_account_ids?: number[];
+      worker: LauncherStatus["worker"];
+      status: LauncherStatus;
+    }>("/api/admin/task-batches/create-and-start", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   getTasks: () => request<ApiListResponse<TaskItem>>("/api/admin/tasks"),
   getTaskDetail: (id: number) => request<TaskDetailResponse>(`/api/admin/tasks/${id}`),

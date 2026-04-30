@@ -17,7 +17,7 @@ defineEmits<{
   <section class="panel">
     <div class="section-head">
       <h2>{{ title }}</h2>
-      <span class="muted">Templates</span>
+      <span class="muted">模板</span>
     </div>
     <div class="section-body">
       <el-form label-position="top">
@@ -25,7 +25,7 @@ defineEmits<{
           <el-input v-model="form.name" />
         </el-form-item>
 
-        <el-form-item label="所属账号">
+        <el-form-item label="所属账户">
           <el-select v-model="form.account_id" style="width: 100%">
             <el-option
               v-for="account in accounts"
@@ -44,15 +44,11 @@ defineEmits<{
         </el-space>
 
         <el-form-item label="撤单代码" style="margin-top: 16px">
-          <el-input v-model="form.cancel_ipo_codes" placeholder="例如：00700,09988" />
+          <el-input v-model="form.cancel_ipo_codes" placeholder="例如：0700,09988" />
         </el-form-item>
 
         <el-form-item label="完成后等待秒数">
-          <el-input-number
-            v-model="form.wait_seconds"
-            :step="1"
-            style="width: 100%"
-          />
+          <el-input-number v-model="form.wait_seconds" :step="1" style="width: 100%" />
           <div class="meta-line">
             `0` 表示正常结束后立即清理；正数表示等待后清理；负数表示保留 App/模拟器状态，便于排查。
           </div>

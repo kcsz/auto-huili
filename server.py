@@ -27,16 +27,23 @@ from config_store import (
     cancel_task_instance,
     count_task_instances_by_status,
     create_account,
+    create_task_batch,
+    create_task_instances_for_batch,
     create_device,
     create_task_instance,
     create_task_template,
     delete_account,
     delete_device,
     delete_task_template,
+    get_account,
+    get_task_batch,
     get_task_instance,
     get_task_allowed_actions,
+    get_task_template,
     init_config_tables,
     list_accounts,
+    list_batch_task_instances,
+    list_task_batches,
     list_devices,
     list_task_instances,
     list_task_steps,
@@ -46,9 +53,11 @@ from config_store import (
     mark_task_running,
     retry_task_instance,
     requeue_task_instance,
+    refresh_task_batch_summary,
     mark_task_saving_result,
     force_reset_device_runtime,
     update_account,
+    update_task_batch,
     update_device,
     update_task_instance,
     update_task_template,
@@ -192,14 +201,15 @@ def init_db():
 
 
 def load_latest_from_db():
+    restored = 0
     with get_db() as db:
         rows = db.execute(
             """
             SELECT r.* FROM records r
             INNER JOIN (
-                SELECT account, MAX(date) AS max_date
+                SELECT account, MAX(collected_at) AS max_collected_at
                 FROM records GROUP BY account
-            ) m ON r.account = m.account AND r.date = m.max_date
+            ) m ON r.account = m.account AND r.collected_at = m.max_collected_at
             """
         ).fetchall()
 
@@ -207,11 +217,19 @@ def load_latest_from_db():
         acct = row["account"]
         raw = row["raw"]
         if acct and acct != "unknown" and raw:
-            payload = json.loads(raw)
-            _store[resolve_storage_account(payload)] = payload
+            try:
+                payload = json.loads(raw)
+            except Exception as exc:
+                logger.warning("[DB] skip invalid stored snapshot for account %s: %s", acct, exc)
+                continue
+            storage_account = resolve_storage_account(payload)
+            if storage_account and storage_account != "unknown":
+                _store[storage_account] = payload
+                restored += 1
 
-    if _store:
-        logger.info("[DB] restored %d latest account snapshots", len(_store))
+    if restored:
+        logger.info("[DB] restored %d latest account snapshots", restored)
+    return restored
 
 
 def save_to_db(payload: dict):
@@ -264,10 +282,79 @@ def _get_json_payload():
 
 
 def _safe_json_loads(value, default):
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, list):
+        return value
     try:
         return json.loads(value or "")
     except Exception:
         return default
+
+
+def _resolve_batch_account_ids(payload: dict) -> list[int]:
+    target_scope = str(payload.get("target_scope") or "single_account").strip() or "single_account"
+    account_ids = payload.get("account_ids")
+    if isinstance(account_ids, list):
+        normalized = []
+        for item in account_ids:
+            try:
+                value = int(item)
+            except Exception:
+                continue
+            if value not in normalized:
+                normalized.append(value)
+        if target_scope in {"single_account", "selected_accounts"}:
+            return normalized
+
+    if target_scope == "all_accounts":
+        return [item["id"] for item in list_accounts() if bool(item.get("enabled", 1)) and bool(item.get("has_password"))]
+
+    if payload.get("account_id"):
+        try:
+            return [int(payload.get("account_id"))]
+        except Exception:
+            return []
+
+    return []
+
+
+def _enrich_task_batch(item: dict | None, tasks: list[dict] | None = None) -> dict | None:
+    if not item:
+        return None
+    enriched = dict(item)
+    enriched["params"] = _safe_json_loads(enriched.get("params_json"), {})
+    enriched["summary"] = _safe_json_loads(enriched.get("summary_json"), {})
+    if tasks is None:
+        tasks = list_batch_task_instances(enriched["id"])
+    enriched["task_count"] = len(tasks)
+    enriched["success_count"] = sum(1 for task in tasks if task.get("status") == "success")
+    enriched["failed_count"] = sum(1 for task in tasks if task.get("status") == "failed")
+    enriched["running_count"] = sum(
+        1 for task in tasks if task.get("status") in {"running", "saving_result", "assigned"}
+    )
+    return enriched
+
+
+def _resolve_template_for_account(account_id: int, template_type: str, template_id: int | None = None) -> dict | None:
+    templates = list_task_templates()
+    if template_id:
+        matched = next((item for item in templates if item["id"] == int(template_id) and item.get("account_id") == account_id), None)
+        if matched:
+            return matched
+    normalized_type = str(template_type or "").strip()
+    if normalized_type == "coupon_collect":
+        normalized_type = "collect"
+    return next(
+        (
+            item
+            for item in templates
+            if item.get("account_id") == account_id
+            and bool(item.get("enabled", 1))
+            and str(item.get("template_type") or item.get("task_type") or "").strip() == normalized_type
+        ),
+        None,
+    )
 
 
 TASK_STEP_LABELS = {
@@ -1407,6 +1494,9 @@ def receive_data():
 
 @app.get("/api/data")
 def get_all():
+    # The task worker can persist directly to data.db, so keep the legacy page
+    # backed by the durable store instead of only the current Flask process memory.
+    load_latest_from_db()
     return jsonify(
         {
             "success": True,
@@ -1419,6 +1509,8 @@ def get_all():
 
 @app.get("/api/data/<account>")
 def get_account(account):
+    if account not in _store:
+        load_latest_from_db()
     if account not in _store:
         return jsonify({"success": False, "error": "account not found"}), 404
     return jsonify({"success": True, "data": _store[account]})
@@ -1571,6 +1663,154 @@ def admin_delete_task_template(template_id: int):
     if not ok:
         return jsonify({"success": False, "error": "task template not found"}), 404
     return jsonify({"success": True})
+
+
+@app.get("/api/admin/task-batches")
+def admin_list_task_batches():
+    limit = request.args.get("limit", 200, type=int)
+    items = [_enrich_task_batch(item, tasks=list_batch_task_instances(item["id"])) for item in list_task_batches(limit=limit)]
+    return jsonify({"success": True, "items": items})
+
+
+@app.post("/api/admin/task-batches")
+def admin_create_task_batch():
+    payload, err = _get_json_payload()
+    if err:
+        return err
+    account_ids = _resolve_batch_account_ids(payload)
+    if not account_ids:
+        return jsonify({"success": False, "error": "no runnable accounts resolved for this batch"}), 400
+
+    template_id = payload.get("template_id")
+    template = get_task_template(int(template_id)) if template_id else None
+    template_type = str(
+        payload.get("template_type")
+        or (template.get("template_type") if template else "")
+        or payload.get("task_type")
+        or "collect"
+    ).strip() or "collect"
+    batch_name = str(payload.get("batch_name") or "").strip()
+    if not batch_name:
+        batch_name = f"{template_type} x {len(account_ids)}"
+
+    batch = create_task_batch(
+        {
+            "batch_name": batch_name,
+            "template_id": template_id,
+            "template_type": template_type,
+            "target_scope": payload.get("target_scope") or ("single_account" if len(account_ids) == 1 else "selected_accounts"),
+            "status": payload.get("status") or "queued",
+            "requested_by": payload.get("requested_by") or "admin",
+            "params": payload.get("params") or {},
+            "summary": {"total": 0},
+            "error_message": payload.get("error_message") or "",
+        }
+    )
+    tasks = []
+    skipped_accounts = []
+    is_single = (payload.get("target_scope") or "") == "single_account" or len(account_ids) == 1
+    task_type_for_instances = str(payload.get("task_type") or template_type).strip() or template_type
+    requires_template = (
+        task_type_for_instances in {"collect", "coupon_collect"}
+        or task_type_for_instances.startswith("ipo_")
+    )
+    if is_single and template_id:
+        tasks = create_task_instances_for_batch(
+            batch["id"],
+            account_ids,
+            {
+                "template_id": template_id,
+                "template_type": template_type,
+                "task_type": task_type_for_instances,
+                "device_id": payload.get("device_id"),
+                "status": payload.get("task_status") or "queued",
+                "priority": payload.get("priority", 100),
+                "params": payload.get("params") or {},
+                "context": payload.get("context") or {},
+                "result": payload.get("result") or {},
+                "requested_by": payload.get("requested_by") or "admin",
+            },
+        )
+    else:
+        for account_id in account_ids:
+            matched_template = _resolve_template_for_account(account_id, template_type, template_id=template_id)
+            if requires_template and not matched_template:
+                skipped_accounts.append(account_id)
+                continue
+            item = create_task_instance(
+                {
+                    "batch_id": batch["id"],
+                    "task_type": task_type_for_instances,
+                    "account_id": account_id,
+                    "template_id": matched_template["id"] if matched_template else None,
+                    "device_id": payload.get("device_id"),
+                    "status": payload.get("task_status") or "queued",
+                    "priority": payload.get("priority", 100),
+                    "params": payload.get("params") or {},
+                    "context": payload.get("context") or {},
+                    "result": payload.get("result") or {},
+                    "requested_by": payload.get("requested_by") or "admin",
+                }
+            )
+            if item:
+                tasks.append(item)
+    refresh_task_batch_summary(batch["id"])
+    batch = get_task_batch(batch["id"])
+    batch_summary = dict((batch or {}).get("summary") or {})
+    batch_summary.update(
+        {
+            "requested_total": len(account_ids),
+            "created": len(tasks),
+            "skipped": len(skipped_accounts),
+            "skipped_account_ids": skipped_accounts,
+        }
+    )
+    batch = update_task_batch(batch["id"], {"summary": batch_summary}) or batch
+    return jsonify(
+        {
+            "success": True,
+            "item": _enrich_task_batch(batch, tasks=tasks),
+            "tasks": [_enrich_task_item(item, steps=[]) for item in tasks],
+            "skipped_account_ids": skipped_accounts,
+        }
+    ), 201
+
+
+@app.post("/api/admin/task-batches/create-and-start")
+def admin_create_task_batch_and_start():
+    payload, err = _get_json_payload()
+    if err:
+        return err
+    response = admin_create_task_batch()
+    if not isinstance(response, tuple):
+        return response
+    flask_response, status_code = response
+    if status_code >= 400:
+        return response
+    body = flask_response.get_json(silent=True) or {}
+    worker = _start_worker_process()
+    body["worker"] = worker
+    body["status"] = _get_launcher_status()
+    return jsonify(body), status_code
+
+
+@app.get("/api/admin/task-batches/<int:batch_id>")
+def admin_get_task_batch(batch_id: int):
+    item = get_task_batch(batch_id)
+    if not item:
+        return jsonify({"success": False, "error": "task batch not found"}), 404
+    tasks = list_batch_task_instances(batch_id)
+    enriched_tasks = []
+    for task in tasks:
+        steps = list_task_steps(task["id"])
+        enriched_tasks.append(_enrich_task_item(task, steps))
+    return jsonify(
+        {
+            "success": True,
+            "item": _enrich_task_batch(item, tasks=tasks),
+            "tasks": enriched_tasks,
+        }
+    )
 
 
 @app.get("/api/admin/tasks")

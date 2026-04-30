@@ -4,11 +4,13 @@ import { adminApi } from "../api/admin";
 import type {
   Account,
   AccountForm,
+  BatchTaskForm,
   Device,
   DeviceForm,
   LauncherStatus,
   PreflightSummary,
   SetupEnvSummary,
+  TaskBatch,
   TaskDetailResponse,
   TaskForm,
   TaskItem,
@@ -42,10 +44,17 @@ interface GuidedLaunchDeviceResult {
 }
 
 const TASK_TYPE_LABELS: Record<string, string> = {
+  ipo_preview: "IPO 最大申购预演",
+  ipo_cancel_preview: "IPO 撤单预演",
+  ipo_test_chain: "IPO 链路预演",
   collect: "采集任务",
   ipo_subscribe: "IPO 申购",
   ipo_cancel: "IPO 撤单",
 };
+
+function taskTypeRequiresTemplate(taskType: string) {
+  return taskType === "collect" || taskType.startsWith("ipo_");
+}
 
 function parseIpoTasks(text: string) {
   return text
@@ -124,6 +133,7 @@ export function useAdminConsole() {
   const accounts = ref<Account[]>([]);
   const devices = ref<Device[]>([]);
   const templates = ref<TaskTemplate[]>([]);
+  const taskBatches = ref<TaskBatch[]>([]);
   const tasks = ref<TaskItem[]>([]);
   const taskSteps = ref<TaskStep[]>([]);
   const taskSummary = ref<TaskDetailResponse["summary"] | null>(null);
@@ -172,6 +182,15 @@ export function useAdminConsole() {
     priority: 100,
   });
 
+  const batchTaskForm = reactive<BatchTaskForm>({
+    task_type: "collect",
+    priority: 100,
+    stock_code: "",
+    target_qty_mode: "max",
+    target_qty: null,
+    collect_scope: "assets_positions",
+  });
+
   const accountTitle = computed(() =>
     editingAccountId.value ? `编辑账号 #${editingAccountId.value}` : "创建账号",
   );
@@ -190,6 +209,19 @@ export function useAdminConsole() {
   );
   const selectedTaskTemplate = computed(() =>
     templates.value.find((item) => item.id === taskForm.template_id) ?? null,
+  );
+  const readyTemplateCount = computed(() =>
+    templates.value.filter((item) => {
+      const hasActions = Boolean(
+        item.fetch_coupon ||
+          item.get_position ||
+          item.fetch_ipo ||
+          item.subscribe_ipo ||
+          item.cancel_ipo_codes ||
+          (item.ipo_tasks ?? []).length,
+      );
+      return Boolean(item.enabled) && hasActions;
+    }).length,
   );
   const taskRiskSummary = computed(() => {
     const items = tasks.value;
@@ -241,10 +273,10 @@ export function useAdminConsole() {
         message: "当前账号还没有默认设备，请先在账号设置里绑定设备。",
       };
     }
-    if (taskForm.task_type === "collect" && !taskForm.template_id) {
+    if (taskTypeRequiresTemplate(taskForm.task_type) && !taskForm.template_id) {
       return {
         level: "error",
-        message: "采集任务必须绑定模板，请先为当前账号创建模板。",
+        message: "当前任务必须绑定模板，请先为当前账号创建模板。",
       };
     }
 
@@ -274,14 +306,14 @@ export function useAdminConsole() {
       {
         key: "template",
         label: "模板已配置",
-        passed: taskForm.task_type !== "collect" || Boolean(taskForm.template_id),
-        level: taskForm.task_type !== "collect" || taskForm.template_id ? "success" : "error",
+        passed: !taskTypeRequiresTemplate(taskForm.task_type) || Boolean(taskForm.template_id),
+        level: !taskTypeRequiresTemplate(taskForm.task_type) || taskForm.template_id ? "success" : "error",
         detail:
-          taskForm.task_type !== "collect"
+          !taskTypeRequiresTemplate(taskForm.task_type)
             ? "当前任务类型不依赖采集模板。"
             : selectedTaskTemplate.value
               ? `当前模板：${selectedTaskTemplate.value.name}`
-              : "采集任务必须先绑定模板。",
+              : "当前任务必须先绑定模板。",
       },
       {
         key: "adb",
@@ -322,6 +354,64 @@ export function useAdminConsole() {
 
   function formatTaskTypeLabel(taskType: string) {
     return TASK_TYPE_LABELS[taskType] || taskType || "未知任务";
+  }
+
+  function resolveBatchTemplateType(taskType: string) {
+    return taskType === "coupon_collect" ? "collect" : taskType;
+  }
+
+  function buildBatchTaskPayload() {
+    const taskType = String(batchTaskForm.task_type || "collect").trim() || "collect";
+    const templateType = resolveBatchTemplateType(taskType);
+    const params: Record<string, unknown> = {};
+    let batchName = `批量任务 - ${formatTaskTypeLabel(taskType)}`;
+
+    if (taskType === "collect") {
+      const collectScopeLabelMap: Record<string, string> = {
+        assets_positions: "资产与持仓",
+        ipo_records: "IPO 记录",
+        full: "全量采集",
+      };
+      params.collect_scope = batchTaskForm.collect_scope;
+      batchName = `批量采集 - ${collectScopeLabelMap[batchTaskForm.collect_scope] || "资产与持仓"}`;
+    } else if (taskType === "ipo_subscribe") {
+      const stockCode = String(batchTaskForm.stock_code || "").trim();
+      if (!stockCode) {
+        throw new Error("请先填写 IPO 代码");
+      }
+      params.stock_code = stockCode;
+      params.target_qty_mode = batchTaskForm.target_qty_mode;
+      if (batchTaskForm.target_qty_mode === "fixed") {
+        const targetQty = Number(batchTaskForm.target_qty || 0);
+        if (!Number.isFinite(targetQty) || targetQty <= 0) {
+          throw new Error("固定申购数量必须大于 0");
+        }
+        params.target_qty = targetQty;
+        batchName = `批量申购 - ${stockCode} - ${targetQty}`;
+      } else {
+        params.target_qty = "max";
+        batchName = `批量申购 - ${stockCode} - 最大申购`;
+      }
+    } else if (taskType === "ipo_cancel") {
+      const stockCode = String(batchTaskForm.stock_code || "").trim();
+      if (!stockCode) {
+        throw new Error("请先填写撤单代码");
+      }
+      params.stock_code = stockCode;
+      batchName = `批量撤单 - ${stockCode}`;
+    } else if (taskType === "coupon_collect") {
+      params.collect_scope = "coupon";
+      batchName = "批量采集优惠券";
+    }
+
+    return {
+      task_type: taskType,
+      template_type: templateType,
+      target_scope: "all_accounts",
+      priority: batchTaskForm.priority,
+      batch_name: batchName,
+      params,
+    };
   }
 
   function formatTaskTypeText(taskType: string) {
@@ -599,13 +689,14 @@ export function useAdminConsole() {
   async function refreshAll() {
     loading.value = true;
     try {
-      const [preflightRes, summaryRes, accountsRes, devicesRes, templatesRes, tasksRes, launcherRes, setupEnvRes] =
+      const [preflightRes, summaryRes, accountsRes, devicesRes, templatesRes, batchesRes, tasksRes, launcherRes, setupEnvRes] =
         await Promise.all([
           adminApi.getPreflight(),
           adminApi.getSummary(),
           adminApi.getAccounts(),
           adminApi.getDevices(),
           adminApi.getTemplates(),
+          adminApi.getTaskBatches(),
           adminApi.getTasks(),
           adminApi.getLauncherStatus(),
           adminApi.getSetupEnv(),
@@ -620,6 +711,7 @@ export function useAdminConsole() {
       accounts.value = accountsRes.items;
       devices.value = devicesRes.items;
       templates.value = templatesRes.items;
+      taskBatches.value = batchesRes.items;
       tasks.value = tasksRes.items;
       launcherStatus.value = launcherRes.item;
       setupEnv.value = setupEnvRes.item;
@@ -740,6 +832,9 @@ export function useAdminConsole() {
   }
 
   async function runGuidedLaunch() {
+    if (guidedLaunchState.running || launcherLoading.value) {
+      return;
+    }
     launcherLoading.value = true;
     guidedLaunchState.running = true;
     guidedLaunchState.error = "";
@@ -1254,8 +1349,8 @@ export function useAdminConsole() {
 
     if (!taskForm.account_id) blockers.push("请先选择任务账号。");
     if (!taskForm.device_id) blockers.push("当前账号还没有默认设备，请先绑定设备。");
-    if (taskForm.task_type === "collect" && !taskForm.template_id) {
-      blockers.push("采集任务必须绑定模板，请先为当前账号配置模板。");
+    if (taskTypeRequiresTemplate(taskForm.task_type) && !taskForm.template_id) {
+      blockers.push("当前任务必须绑定模板，请先为当前账号配置模板。");
     }
     if (preflight.value?.env.adb_ready === false) blockers.push("ADB 当前未就绪。");
     if (preflight.value?.env.mumu_path_exists === false) blockers.push("MuMu 路径当前未就绪。");
@@ -1295,15 +1390,26 @@ export function useAdminConsole() {
         return;
       }
 
-      const response = await adminApi.createTask({
+      const selectedTemplate = templates.value.find((item) => item.id === taskForm.template_id) ?? null;
+      const response = await adminApi.createTaskBatch({
         task_type: taskForm.task_type,
+        template_type: selectedTemplate?.template_type || taskForm.task_type,
         account_id: taskForm.account_id,
+        account_ids: taskForm.account_id ? [taskForm.account_id] : [],
+        target_scope: "single_account",
         template_id: taskForm.template_id,
         device_id: taskForm.device_id,
         priority: taskForm.priority,
+        batch_name: `单账户任务 - ${formatTaskTypeLabel(taskForm.task_type)}`,
+        params: {},
       });
       ElMessage.success(`任务已创建：${formatTaskTypeLabel(taskForm.task_type)}`);
-      await refreshTasksAndOpenDetail(response.item.id);
+      const firstTask = response.tasks[0];
+      if (firstTask) {
+        await refreshTasksAndOpenDetail(firstTask.id);
+      } else {
+        await refreshAll();
+      }
     } catch (error) {
       if (!isMessageBoxCancel(error)) {
         ElMessage.error(getErrorMessage(error));
@@ -1317,16 +1423,124 @@ export function useAdminConsole() {
         return;
       }
 
-      const response = await adminApi.createTaskAndStart({
+      const selectedTemplate = templates.value.find((item) => item.id === taskForm.template_id) ?? null;
+      const response = await adminApi.createTaskBatchAndStart({
         task_type: taskForm.task_type,
+        template_type: selectedTemplate?.template_type || taskForm.task_type,
         account_id: taskForm.account_id,
+        account_ids: taskForm.account_id ? [taskForm.account_id] : [],
+        target_scope: "single_account",
         template_id: taskForm.template_id,
         device_id: taskForm.device_id,
         priority: taskForm.priority,
+        batch_name: `单账户任务 - ${formatTaskTypeLabel(taskForm.task_type)}`,
+        params: {},
       });
       launcherStatus.value = response.status;
       ElMessage.success(`任务已创建并开始排队执行：${formatTaskTypeLabel(taskForm.task_type)}`);
-      await refreshTasksAndOpenDetail(response.item.id);
+      const firstTask = response.tasks[0];
+      if (firstTask) {
+        await refreshTasksAndOpenDetail(firstTask.id);
+      } else {
+        await refreshAll();
+      }
+    } catch (error) {
+      if (!isMessageBoxCancel(error)) {
+        ElMessage.error(getErrorMessage(error));
+      }
+    }
+  }
+
+  async function submitBatchTask() {
+    try {
+      const batchPayload = buildBatchTaskPayload();
+      const matchedTemplates = templates.value.filter(
+        (item) =>
+          Boolean(item.enabled) &&
+          String(item.template_type || item.task_type || "") === batchPayload.template_type,
+      );
+      if (!accounts.value.length) {
+        await ElMessageBox.alert("当前还没有可用账号。", "无法创建批量任务", {
+          confirmButtonText: "知道了",
+          type: "error",
+        });
+        return;
+      }
+      if (!matchedTemplates.length) {
+        await ElMessageBox.alert("当前没有找到对应类型的账号模板，批量任务暂时无法展开。", "无法创建批量任务", {
+          confirmButtonText: "知道了",
+          type: "error",
+        });
+        return;
+      }
+      const response = await adminApi.createTaskBatch(batchPayload);
+      const skipped = (response as { skipped_account_ids?: number[] }).skipped_account_ids || [];
+      if (skipped.length) {
+        const skippedLabels = accounts.value
+          .filter((item) => skipped.includes(item.id))
+          .map((item) => item.real_name || item.username)
+          .slice(0, 6);
+        ElMessage.warning(
+          `批次已创建，跳过 ${skipped.length} 个账号${skippedLabels.length ? `：${skippedLabels.join("、")}` : ""}`,
+        );
+      } else {
+        ElMessage.success(`批次已创建：${batchPayload.batch_name}`);
+      }
+      const firstTask = response.tasks[0];
+      if (firstTask) {
+        await refreshTasksAndOpenDetail(firstTask.id);
+      } else {
+        await refreshAll();
+      }
+    } catch (error) {
+      if (!isMessageBoxCancel(error)) {
+        ElMessage.error(getErrorMessage(error));
+      }
+    }
+  }
+
+  async function submitBatchTaskAndRun() {
+    try {
+      const batchPayload = buildBatchTaskPayload();
+      const matchedTemplates = templates.value.filter(
+        (item) =>
+          Boolean(item.enabled) &&
+          String(item.template_type || item.task_type || "") === batchPayload.template_type,
+      );
+      if (!accounts.value.length) {
+        await ElMessageBox.alert("当前还没有可用账号。", "无法创建批量任务", {
+          confirmButtonText: "知道了",
+          type: "error",
+        });
+        return;
+      }
+      if (!matchedTemplates.length) {
+        await ElMessageBox.alert("当前没有找到对应类型的账号模板，批量任务暂时无法展开。", "无法创建批量任务", {
+          confirmButtonText: "知道了",
+          type: "error",
+        });
+        return;
+      }
+      const response = await adminApi.createTaskBatchAndStart(batchPayload);
+      launcherStatus.value = response.status;
+      const skipped = response.skipped_account_ids || [];
+      if (skipped.length) {
+        const skippedLabels = accounts.value
+          .filter((item) => skipped.includes(item.id))
+          .map((item) => item.real_name || item.username)
+          .slice(0, 6);
+        ElMessage.warning(
+          `批次已创建并启动，跳过 ${skipped.length} 个账号${skippedLabels.length ? `：${skippedLabels.join("、")}` : ""}`,
+        );
+      } else {
+        ElMessage.success(`批次已创建并启动：${batchPayload.batch_name}`);
+      }
+      const firstTask = response.tasks[0];
+      if (firstTask) {
+        await refreshTasksAndOpenDetail(firstTask.id);
+      } else {
+        await refreshAll();
+      }
     } catch (error) {
       if (!isMessageBoxCancel(error)) {
         ElMessage.error(getErrorMessage(error));
@@ -1715,6 +1929,7 @@ export function useAdminConsole() {
     accounts,
     devices,
     templates,
+    taskBatches,
     tasks,
     taskSteps,
     taskSummary,
@@ -1726,12 +1941,14 @@ export function useAdminConsole() {
     deviceForm,
     templateForm,
     taskForm,
+    batchTaskForm,
     accountTitle,
     deviceTitle,
     templateTitle,
     availableTaskTemplates,
     selectedTaskAccount,
     selectedTaskTemplate,
+    readyTemplateCount,
     taskRiskSummary,
     todayExecutionSummary,
     taskFormStatus,
@@ -1771,6 +1988,8 @@ export function useAdminConsole() {
     submitTemplate,
     submitTask,
     submitTaskAndRun,
+    submitBatchTask,
+    submitBatchTaskAndRun,
     startEditAccount,
     startEditDevice,
     startEditTemplate,

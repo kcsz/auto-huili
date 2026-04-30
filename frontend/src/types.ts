@@ -50,6 +50,11 @@ export interface TaskTemplate {
   username?: string;
   real_name?: string;
   task_type?: string;
+  template_code?: string;
+  template_type?: string;
+  description?: string;
+  risk_level?: string;
+  scope_type?: string;
   fetch_coupon: number;
   get_position: number;
   fetch_ipo: number;
@@ -65,6 +70,7 @@ export interface TaskTemplate {
 
 export interface TaskItem {
   id: number;
+  batch_id?: number | null;
   task_type: string;
   account_id: number;
   template_id: number | null;
@@ -178,6 +184,43 @@ export interface TaskItem {
     log_excerpt: string[];
     log_file: string;
   };
+}
+
+export interface TaskBatch {
+  id: number;
+  batch_name: string;
+  template_id: number | null;
+  template_type: string;
+  target_scope: string;
+  status: string;
+  requested_by: string;
+  params_json?: Record<string, unknown> | string;
+  summary_json?: Record<string, unknown> | string;
+  params?: Record<string, unknown>;
+  summary?: {
+    total?: number;
+    queued?: number;
+    assigned?: number;
+    running?: number;
+    success?: number;
+    failed?: number;
+    cancelled?: number;
+    requested_total?: number;
+    created?: number;
+    skipped?: number;
+    skipped_account_ids?: number[];
+  };
+  error_message?: string;
+  created_at?: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  updated_at?: string;
+  template_name?: string;
+  risk_level?: string;
+  task_count?: number;
+  success_count?: number;
+  failed_count?: number;
+  running_count?: number;
 }
 
 export interface TaskStep {
@@ -299,6 +342,15 @@ export interface TaskForm {
   template_id: number | null;
   device_id: number | null;
   priority: number;
+}
+
+export interface BatchTaskForm {
+  task_type: string;
+  priority: number;
+  stock_code: string;
+  target_qty_mode: "max" | "fixed";
+  target_qty: number | null;
+  collect_scope: "assets_positions" | "ipo_records" | "full";
 }
 
 export interface DeviceCheckResponse {

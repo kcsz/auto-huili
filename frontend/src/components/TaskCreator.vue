@@ -40,19 +40,18 @@ const templateHint = computed(() => {
     return "先选账号，再自动带出可用模板。";
   }
   if (!props.templates.length) {
-    return "当前账号还没有模板，先到模板管理创建一个。";
+    return "当前账号还没有模板，请先到模板管理创建。";
   }
   if (selectedTemplate.value) {
     return `当前模板：${selectedTemplate.value.name}`;
   }
-  return "当前账号下有模板，但还没有选中。";
+  return "当前账号已有模板，但还没有选中。";
 });
 
 const currentFlowSummary = computed(() => {
   if (!props.selectedAccount) {
     return "先选择一个账号开始。";
   }
-
   const accountText = props.selectedAccount.real_name
     ? `${props.selectedAccount.username} / ${props.selectedAccount.real_name}`
     : props.selectedAccount.username;
@@ -73,7 +72,7 @@ function statusType(level: string) {
     <div class="section-head">
       <div>
         <h2>创建任务</h2>
-        <span class="muted">个人使用建议走默认采集流程</span>
+        <span class="muted">个人使用建议优先走安全预演，再决定是否真实执行。</span>
       </div>
     </div>
 
@@ -84,9 +83,9 @@ function statusType(level: string) {
             <strong>推荐流程</strong>
             <el-tag type="success">更省事</el-tag>
           </div>
-          <div class="meta-line">1. 选账号</div>
+          <div class="meta-line">1. 先选账号</div>
           <div class="meta-line">2. 自动带出模板和默认设备</div>
-          <div class="meta-line">3. 直接创建任务</div>
+          <div class="meta-line">3. 直接创建任务或预演任务</div>
         </div>
 
         <div class="launcher-shortcut-card">
@@ -114,6 +113,7 @@ function statusType(level: string) {
             </div>
           </div>
         </div>
+
         <el-form-item label="任务账号">
           <el-select v-model="form.account_id" filterable style="width: 100%" placeholder="请选择账号">
             <el-option
@@ -164,8 +164,11 @@ function statusType(level: string) {
                 <el-form-item label="任务类型">
                   <el-select v-model="form.task_type" style="width: 100%">
                     <el-option label="采集任务" value="collect" />
-                    <el-option label="IPO 认购" value="ipo_subscribe" />
-                    <el-option label="IPO 取消" value="ipo_cancel" />
+                    <el-option label="IPO 申购" value="ipo_subscribe" />
+                    <el-option label="IPO 撤单" value="ipo_cancel" />
+                    <el-option label="IPO 撤单预演（只检查不撤单）" value="ipo_cancel_preview" />
+                    <el-option label="IPO 最大申购预演（只计算不提交）" value="ipo_preview" />
+                    <el-option label="IPO 链路预演（取消 -> 最大申购 -> 再次取消）" value="ipo_test_chain" />
                   </el-select>
                 </el-form-item>
               </el-col>
@@ -178,12 +181,7 @@ function statusType(level: string) {
           </el-collapse-item>
         </el-collapse>
 
-        <el-alert
-          :type="statusType(status.level)"
-          :closable="false"
-          :title="status.message"
-          show-icon
-        />
+        <el-alert :type="statusType(status.level)" :closable="false" :title="status.message" show-icon />
       </el-form>
 
       <div class="form-actions">

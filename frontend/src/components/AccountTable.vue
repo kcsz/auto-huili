@@ -25,7 +25,7 @@ defineEmits<{
       <el-button text @click="$emit('refresh')">刷新</el-button>
     </div>
     <div class="section-body">
-      <el-table :data="accounts" stripe>
+      <el-table :data="accounts" stripe class="admin-list-table">
         <el-table-column prop="id" label="ID" width="72" />
         <el-table-column prop="username" label="账号" min-width="150" />
         <el-table-column prop="real_name" label="姓名" min-width="120" />

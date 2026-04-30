@@ -195,6 +195,14 @@ const guidedLaunchReport = computed(() => {
   };
 });
 
+const guidedLaunchButtonText = computed(() => {
+  if (props.guidedLaunchState.running) return "启动中...";
+  if (props.guidedLaunchState.steps.length || props.guidedLaunchState.message || props.guidedLaunchState.error) {
+    return "重新预检并启动";
+  }
+  return "一键预检并启动";
+});
+
 function submitEnv() {
   emit("saveEnv", { ...envForm });
 }
@@ -224,8 +232,9 @@ function getHealthType(device: Device) {
 
 function getHealthText(device: Device) {
   const lastCheck = getLastCheck(device);
+  if (lastCheck?.message === "device is reachable") return "设备连接正常";
   if (lastCheck?.message) return lastCheck.message;
-  return device.status || "未知";
+  return getDeviceStatusText(device.status);
 }
 
 function getConnectionText(device: Device) {
@@ -233,6 +242,29 @@ function getConnectionText(device: Device) {
     return device.emulator_index !== null ? `MuMu #${device.emulator_index}` : "缺少 emulator_index";
   }
   return device.serial || "缺少 serial";
+}
+
+function getDeviceTypeText(deviceType: string | null | undefined) {
+  if (deviceType === "mumu") return "MuMu 模拟器";
+  if (deviceType === "android") return "安卓设备";
+  if (deviceType === "remote") return "远程设备";
+  return deviceType || "未知类型";
+}
+
+function getDeviceModeText(mode: string | null | undefined) {
+  if (mode === "local") return "本地模式";
+  if (mode === "remote") return "远程模式";
+  if (mode === "http") return "HTTP 模式";
+  return mode || "未知模式";
+}
+
+function getDeviceStatusText(status: string | null | undefined) {
+  if (status === "idle") return "空闲";
+  if (status === "running") return "执行中";
+  if (status === "offline") return "离线";
+  if (status === "error") return "异常";
+  if (status === "ready") return "已就绪";
+  return status || "未知";
 }
 
 function canConvertToMumu(device: Device) {
@@ -319,7 +351,15 @@ function stageLabel(stage: string) {
       <h2>启动台</h2>
       <el-space wrap>
         <el-button size="small" :loading="loading" @click="$emit('refresh')">刷新状态</el-button>
-        <el-button type="primary" size="small" :loading="loading" @click="$emit('guidedLaunch')">一键预检并启动</el-button>
+        <el-button
+          type="primary"
+          size="small"
+          :loading="loading"
+          :disabled="props.guidedLaunchState.running"
+          @click="$emit('guidedLaunch')"
+        >
+          {{ guidedLaunchButtonText }}
+        </el-button>
       </el-space>
     </div>
 
@@ -354,7 +394,7 @@ function stageLabel(stage: string) {
         <el-tag :type="status?.environment.mumu_path_exists ? 'success' : 'warning'">MuMu 路径</el-tag>
       </div>
 
-      <div class="panel launcher-setup-panel">
+      <div class="panel launcher-setup-panel launcher-toolbox-panel">
         <div class="section-head">
           <h2>一键启动反馈</h2>
           <span class="meta-line">点击后这里会持续显示过程，不用猜卡在哪一步</span>
@@ -417,7 +457,7 @@ function stageLabel(stage: string) {
         </div>
       </div>
 
-      <div class="panel launcher-setup-panel">
+      <div class="panel launcher-setup-panel launcher-toolbox-panel">
         <div class="section-head">
           <h2>启动步骤</h2>
           <span class="meta-line">现在系统卡在哪，一眼能看清</span>
@@ -486,7 +526,10 @@ function stageLabel(stage: string) {
         </div>
         <div class="section-body">
           <el-collapse class="launcher-toolbox">
-            <el-collapse-item name="shortcut" title="快捷补齐">
+            <el-collapse-item name="shortcut">
+              <template #title>
+                <span class="launcher-toolbox-title">快捷补齐</span>
+              </template>
               <el-space wrap class="launcher-actions">
                 <el-button size="small" :loading="loading" @click="$emit('importExcel')">导入 Excel 到数据库</el-button>
                 <el-button
@@ -512,12 +555,12 @@ function stageLabel(stage: string) {
               <div class="launcher-shortcut-grid">
                 <div class="launcher-shortcut-card">
                   <div class="stage-title-row">
-                    <strong>账号</strong>
+                    <strong class="shortcut-card-title" style="color: #162638">账号</strong>
                     <el-tag :type="(preflight?.counts.accounts_total || 0) > 0 ? 'success' : 'danger'">
                       {{ preflight?.counts.accounts_total || 0 }}
                     </el-tag>
                   </div>
-                  <div class="meta-line">
+                  <div class="meta-line" style="color: #425468">
                     已就绪 {{ preflight?.counts.accounts_ready || 0 }} / {{ preflight?.counts.accounts_total || 0 }}
                   </div>
                   <el-button size="small" @click="$emit('openPanel', 'accounts')">打开账号管理</el-button>
@@ -525,12 +568,12 @@ function stageLabel(stage: string) {
 
                 <div class="launcher-shortcut-card">
                   <div class="stage-title-row">
-                    <strong>设备</strong>
+                    <strong class="shortcut-card-title" style="color: #162638">设备</strong>
                     <el-tag :type="(preflight?.counts.devices_total || 0) > 0 ? 'success' : 'danger'">
                       {{ preflight?.counts.devices_total || 0 }}
                     </el-tag>
                   </div>
-                  <div class="meta-line">
+                  <div class="meta-line" style="color: #425468">
                     空闲 {{ preflight?.counts.devices_idle || 0 }} / {{ preflight?.counts.devices_total || 0 }}
                   </div>
                   <el-button size="small" @click="$emit('openPanel', 'devices')">打开设备管理</el-button>
@@ -538,12 +581,12 @@ function stageLabel(stage: string) {
 
                 <div class="launcher-shortcut-card">
                   <div class="stage-title-row">
-                    <strong>模板</strong>
+                    <strong class="shortcut-card-title" style="color: #162638">模板</strong>
                     <el-tag :type="(preflight?.counts.templates_total || 0) > 0 ? 'success' : 'danger'">
                       {{ preflight?.counts.templates_total || 0 }}
                     </el-tag>
                   </div>
-                  <div class="meta-line">
+                  <div class="meta-line" style="color: #425468">
                     已就绪 {{ preflight?.counts.templates_ready || 0 }} / {{ preflight?.counts.templates_total || 0 }}
                   </div>
                   <el-button size="small" @click="$emit('openPanel', 'templates')">打开模板管理</el-button>
@@ -551,12 +594,12 @@ function stageLabel(stage: string) {
 
                 <div class="launcher-shortcut-card">
                   <div class="stage-title-row">
-                    <strong>任务</strong>
+                    <strong class="shortcut-card-title" style="color: #162638">任务</strong>
                     <el-tag :type="(preflight?.counts.queued_tasks || 0) > 0 ? 'warning' : 'info'">
                       {{ preflight?.counts.queued_tasks || 0 }}
                     </el-tag>
                   </div>
-                  <div class="meta-line">
+                  <div class="meta-line" style="color: #425468">
                     排队 {{ preflight?.counts.queued_tasks || 0 }} / 运行中 {{ preflight?.counts.running_tasks || 0 }}
                   </div>
                   <el-button size="small" @click="$emit('openPanel', 'tasks')">打开任务中心</el-button>
@@ -564,13 +607,16 @@ function stageLabel(stage: string) {
               </div>
             </el-collapse-item>
 
-            <el-collapse-item name="env" title="环境配置向导">
-              <div class="meta-line">{{ setupEnv?.env_file || ".env" }}</div>
-              <div class="meta-line">已校验 {{ envProgress.valid }} / {{ envProgress.total }} 项</div>
+            <el-collapse-item name="env">
+              <template #title>
+                <span class="launcher-toolbox-title">环境配置向导</span>
+              </template>
+              <div class="env-guide-path">{{ setupEnv?.env_file || ".env" }}</div>
+              <div class="env-guide-summary">已校验 {{ envProgress.valid }} / {{ envProgress.total }} 项</div>
               <div class="launcher-form-grid">
                 <div v-for="item in setupEnv?.items || []" :key="item.key" class="launcher-form-item">
                   <div class="stage-title-row">
-                    <strong>{{ item.label }}</strong>
+                    <strong class="env-item-label" style="color: #162638">{{ item.label }}</strong>
                     <el-tag :type="item.valid ? 'success' : item.configured ? 'warning' : 'danger'">
                       {{ item.valid ? "正常" : item.configured ? "待检查" : "缺失" }}
                     </el-tag>
@@ -586,9 +632,9 @@ function stageLabel(stage: string) {
                     :type="item.kind === 'number' ? 'number' : 'text'"
                     :placeholder="item.placeholder || item.key"
                   />
-                  <div class="meta-line">{{ item.key }}</div>
-                  <div class="meta-line" v-if="item.description">{{ item.description }}</div>
-                  <div class="meta-line">
+                  <div class="env-item-key">{{ item.key }}</div>
+                  <div class="env-item-desc" v-if="item.description">{{ item.description }}</div>
+                  <div class="env-item-effective">
                     当前生效：{{ item.effective_value || "-" }}
                     <span v-if="!item.configured && item.default_value !== undefined">
                       / 默认值：{{ item.default_value === "" ? "空" : item.default_value }}
@@ -601,18 +647,21 @@ function stageLabel(stage: string) {
               </div>
             </el-collapse-item>
 
-            <el-collapse-item name="devices" :title="`设备准备向导（${devices.length} 台）`">
+            <el-collapse-item name="devices">
+              <template #title>
+                <span class="launcher-toolbox-title">设备准备向导（{{ devices.length }} 台）</span>
+              </template>
               <div v-if="devices.length" class="launcher-device-grid">
                 <div v-for="device in devices" :key="device.id" class="launcher-device-card">
                   <div class="stage-title-row">
-                    <strong>{{ device.name }}</strong>
+                    <strong class="device-card-title" style="color: #162638">{{ device.name }}</strong>
                     <el-tag :type="getHealthType(device)">{{ getHealthText(device) }}</el-tag>
                   </div>
-                  <div class="meta-line">{{ device.device_type }} / {{ device.mode }}</div>
-                  <div class="meta-line">{{ getConnectionText(device) }}</div>
-                  <div class="meta-line">当前状态：{{ device.status || "-" }}</div>
-                  <div class="meta-line">推荐操作：{{ getRecommendedAction(device).label }}</div>
-                  <div class="meta-line">{{ getRecommendedAction(device).detail }}</div>
+                  <div class="device-item-kind">{{ getDeviceTypeText(device.device_type) }} / {{ getDeviceModeText(device.mode) }}</div>
+                  <div class="device-item-connection">{{ getConnectionText(device) }}</div>
+                  <div class="device-item-status">当前状态：{{ getDeviceStatusText(device.status) }}</div>
+                  <div class="device-item-action">推荐操作：{{ getRecommendedAction(device).label }}</div>
+                  <div class="device-item-detail">{{ getRecommendedAction(device).detail }}</div>
                   <div class="launcher-device-actions">
                     <el-button
                       v-if="getRecommendedAction(device).key === 'convert'"

@@ -279,6 +279,73 @@ def fetch_ipo_orders(d, include_skipped: bool = False) -> list:
     return subscriptions
 
 
+def preview_ipo_cancellation(d, target_stocks: list[str]) -> dict:
+    """安全预演撤单，只读取当前认购记录，不点击取消确认。"""
+    logger.info("[IPO撤单预演] 目标股票: %s", target_stocks)
+    orders = fetch_ipo_orders(d, include_skipped=True)
+    normalized_targets = [_normalize_stock_code(code) for code in target_stocks if _normalize_stock_code(code)]
+    results = []
+
+    for raw_code, code_norm in zip(target_stocks, normalized_targets):
+        matched_orders = [
+            order for order in orders
+            if _normalize_stock_code(order.get("代码", "")) == code_norm
+        ]
+        active_orders = [
+            order for order in matched_orders
+            if not any(flag in str(order.get("状态", "")).strip() for flag in _SKIP_STATUSES)
+        ]
+
+        if active_orders:
+            first_order = active_orders[0]
+            results.append(
+                {
+                    "stock_code": str(raw_code).strip(),
+                    "found": True,
+                    "cancelable": True,
+                    "current_status": str(first_order.get("状态", "")).strip() or "未知",
+                    "current_qty": str(first_order.get("数量", "")).strip() or "-",
+                    "current_amount": str(first_order.get("总额", "")).strip() or "-",
+                    "message": "检测到可撤销认购记录，预演通过，未执行真实撤单。",
+                }
+            )
+            continue
+
+        if matched_orders:
+            first_order = matched_orders[0]
+            results.append(
+                {
+                    "stock_code": str(raw_code).strip(),
+                    "found": True,
+                    "cancelable": False,
+                    "current_status": str(first_order.get("状态", "")).strip() or "已取消",
+                    "current_qty": str(first_order.get("数量", "")).strip() or "-",
+                    "current_amount": str(first_order.get("总额", "")).strip() or "-",
+                    "message": "检测到历史记录，但当前状态不可撤销，预演未执行真实撤单。",
+                }
+            )
+            continue
+
+        results.append(
+            {
+                "stock_code": str(raw_code).strip(),
+                "found": False,
+                "cancelable": False,
+                "current_status": "未找到",
+                "current_qty": "-",
+                "current_amount": "-",
+                "message": "当前未找到可匹配认购记录，预演未执行真实撤单。",
+            }
+        )
+
+    return {
+        "ok": all(item["cancelable"] or not item["found"] for item in results),
+        "submitted": False,
+        "orders": orders,
+        "results": results,
+    }
+
+
 
 # 需要跳过的状态
 _SKIP_STATUSES = {"已取消", "取消", "撤回", "失败"}
@@ -722,6 +789,171 @@ def subscribe_ipo(d, stock_code: str, cash: float, target_qty_limit: str = "max"
     except Exception as e:
         logger.error("[IPO认购] 认购异常: %s", e)
         return "未知股票", stock_code, 0, 0.0, "0.00", "0.00", f"异常: {str(e)}", False
+
+
+def _normalize_stock_code(value: str) -> str:
+    return "".join(ch for ch in str(value or "") if ch.isdigit())
+
+
+def _return_from_ipo_detail(d) -> None:
+    try:
+        xml = _current_xml(d)
+        if _is_in_subscribing_list(xml):
+            _reset_subscribing_list_view(d)
+            return
+        if ID_BACK_BTN in xml:
+            safe_click(d, resource_id=ID_BACK_BTN, timeout=3)
+            time.sleep(1.5)
+            xml = _current_xml(d)
+        if _is_in_subscribing_list(xml):
+            _reset_subscribing_list_view(d)
+    except Exception as exc:
+        logger.warning("[IPO预演] 返回认购中列表失败: %s", exc)
+
+
+def preview_ipo_subscription(d, stock_code: str, cash: float, target_qty_limit: str = "max") -> dict:
+    """安全预演新股申购，只计算不提交。"""
+    logger.info("[IPO预演] 开始预演 %s，余额 %.2f，目标 %s", stock_code, cash, target_qty_limit)
+
+    def preview_result(message: str, ok: bool = False, calculated_qty: int = 0, max_by_cash: int = 0, price_source: str = "unknown") -> dict:
+        return {
+            "ok": ok,
+            "stock_code": stock_code,
+            "stock_name": stock_name,
+            "cash": round(float(cash or 0.0), 2),
+            "target_qty_limit": str(target_qty_limit or "max"),
+            "price": round(float(price or 0.0), 4),
+            "price_source": price_source,
+            "handling_fee": 100.0,
+            "effective_cash": max(round(float(cash or 0.0) - 100.0, 2), 0.0),
+            "max_by_cash": max_by_cash,
+            "calculated_qty": calculated_qty,
+            "message": message,
+            "submitted": False,
+        }
+
+    def ensure_subscribing_list(force_reenter: bool = False) -> bool:
+        xml = _current_xml(d)
+        if _is_in_subscribing_list(xml):
+            _reset_subscribing_list_view(d)
+            return True
+
+        if force_reenter:
+            logger.info("[IPO预演] 重新进入认购中列表...")
+            if ID_BACK_BTN in xml:
+                safe_click(d, resource_id=ID_BACK_BTN, timeout=3)
+                time.sleep(1.5)
+            navigate_to_market(d)
+            navigate_to_ipo_tab(d)
+
+        for attempt in range(1, 3):
+            logger.info("[IPO预演] 点击认购中 Tab（第%d次尝试）...", attempt)
+            clicked = safe_click(d, resource_id=ID_SUBSCRIBE_TAB, text="认购中", timeout=5)
+            if not clicked:
+                clicked = _click_text_node_center(d, ID_SUBSCRIBE_TAB, "认购中", timeout=3)
+            if not clicked:
+                logger.error("[IPO预演] 未找到认购中 Tab")
+                return False
+            time.sleep(2.5)
+
+            xml = _current_xml(d)
+            if _is_in_subscribing_list(xml):
+                _reset_subscribing_list_view(d)
+                return True
+
+        logger.error("[IPO预演] 已点击认购中 Tab，但未成功切到认购中列表")
+        return False
+
+    stock_name = "未知股票"
+    price = 0.0
+    try:
+        current_xml = _current_xml(d)
+        if _is_in_subscribing_list(current_xml):
+            logger.info("[IPO预演] 当前已在认购中列表，直接继续...")
+            _reset_subscribing_list_view(d)
+        else:
+            navigate_to_market(d)
+            navigate_to_ipo_tab(d)
+            if not ensure_subscribing_list(force_reenter=False):
+                return preview_result("未找到认购中 Tab")
+
+        target_found = False
+        target_click = None
+        target_code_norm = _normalize_stock_code(stock_code)
+
+        for attempt in range(1, 4):
+            logger.info("[IPO预演] 搜索股票 %s（第%d次尝试）", stock_code, attempt)
+            xml = d.dump_hierarchy()
+            root = ET.fromstring(xml)
+
+            for item in root.iter():
+                if item.attrib.get("resource-id") != ID_STOCK_ITEM:
+                    continue
+
+                item_name = ""
+                item_symbol = ""
+                for child in item.iter():
+                    rid = child.attrib.get("resource-id", "")
+                    txt = child.attrib.get("text", "")
+                    if rid == ID_STOCK_NAME and not item_name:
+                        item_name = txt
+                    elif rid == ID_STOCK_SYMBOL and not item_symbol:
+                        item_symbol = txt
+
+                symbol_norm = _normalize_stock_code(item_symbol)
+                if target_code_norm and symbol_norm and target_code_norm == symbol_norm:
+                    target_found = True
+                    stock_name = item_name or "未知股票"
+                    bounds = item.attrib.get("bounds", "")
+                    if bounds:
+                        parts = bounds.replace("[", "").replace("]", ",").split(",")
+                        if len(parts) >= 4:
+                            target_click = ((int(parts[0]) + int(parts[2])) // 2, (int(parts[1]) + int(parts[3])) // 2)
+                    price = _parse_price_from_xml(item, prefer_highest=True)
+                    break
+
+            if target_found:
+                break
+
+            _swipe_with_container_bounds(d, ID_SUBSCRIBING_CONTAINER, (540, 1000, 540, 400), duration=0.3)
+            time.sleep(2)
+
+        if not target_found:
+            return preview_result("未找到目标股票", price_source="page" if price > 0 else "unknown")
+        if not target_click:
+            return preview_result("未解析到目标股票坐标", price_source="page" if price > 0 else "unknown")
+
+        d.click(target_click[0], target_click[1])
+        time.sleep(2)
+        if not wait_for(d, resourceId=ID_TRADE_BTN, timeout=5):
+            return preview_result("进入详情后未找到立即认购按钮", price_source="page" if price > 0 else "unknown")
+
+        detail_price = _parse_price_from_xml(ET.fromstring(d.dump_hierarchy()), prefer_highest=True)
+        if detail_price > 0:
+            price = detail_price
+
+        price_source = "page"
+        if price <= 0:
+            price = parse_stock_price(d)
+            price_source = "page-fallback" if price > 0 else "default"
+        if price <= 0:
+            price = 10.0
+
+        effective_cash = max(float(cash or 0.0) - 100.0, 0.0)
+        max_by_cash = int(effective_cash * 10 / price) if price > 0 else 0
+        calculated_qty = calculate_optimal_quantity(d, cash, price, str(target_qty_limit or "max"))
+        return preview_result(
+            "预演完成（只计算，不提交）" if calculated_qty > 0 else "余额不足或数量不可申购",
+            ok=calculated_qty > 0,
+            calculated_qty=calculated_qty,
+            max_by_cash=max_by_cash,
+            price_source=price_source,
+        )
+    except Exception as exc:
+        logger.error("[IPO预演] 预演异常: %s", exc)
+        return preview_result(f"异常: {exc}")
+    finally:
+        _return_from_ipo_detail(d)
 
 
 def _parse_price_value(text: str, prefer_highest: bool = False) -> float:

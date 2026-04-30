@@ -73,34 +73,34 @@ function getRepairSuggestions(device: Device) {
   const suggestions: string[] = [];
 
   if (canConvertToMumu(device)) {
-    suggestions.push("可以直接点“切换 MuMu”自动改成 mumu/local 配置");
+    suggestions.push("可以直接点“切换 MuMu”，自动改成 mumu / local 配置。");
   }
   if (needsEmulatorIndex(device)) {
-    suggestions.push("可以直接点“补序号”自动分配 emulator_index");
+    suggestions.push("可以直接点“补序号”，自动分配 emulator_index。");
   }
 
   if (device.device_type === "mumu") {
     if (!support.mumu_path_exists) {
-      suggestions.push("配置 MUMU_PATH，让后台能找到 MuMu 安装目录");
+      suggestions.push("请配置 MUMU_PATH，让后台能找到 MuMu 安装目录。");
     }
     if (needsEmulatorIndex(device)) {
-      suggestions.push("MuMu 设备必须有 emulator_index");
+      suggestions.push("MuMu 设备必须配置 emulator_index。");
     }
     if (device.mode !== "local") {
-      suggestions.push("MuMu 建议使用 local 模式");
+      suggestions.push("MuMu 建议使用 local 模式。");
     }
   } else if (!device.serial) {
-    suggestions.push("非 MuMu 设备需要填写 serial，例如 127.0.0.1:7555");
+    suggestions.push("非 MuMu 设备需要填写 serial，例如 127.0.0.1:7555。");
   }
 
   if (!support.adb_path) {
-    suggestions.push("安装 adb，或把 adb 所在目录加入 PATH");
+    suggestions.push("请安装 adb，或把 adb 所在目录加入 PATH。");
   }
   if (!support.uiautomator2_installed) {
-    suggestions.push("安装 uiautomator2：pip install uiautomator2");
+    suggestions.push("请安装 uiautomator2：pip install uiautomator2。");
   }
   if (!suggestions.length) {
-    suggestions.push("先点一次检查，再根据返回结果继续处理");
+    suggestions.push("先点一次检查，再根据返回结果继续处理。");
   }
   return suggestions;
 }
@@ -118,38 +118,38 @@ function getCheckDetails(device: Device) {
       <el-button text @click="$emit('refresh')">刷新</el-button>
     </div>
     <div class="section-body">
-      <el-table :data="props.devices" stripe>
+      <el-table :data="props.devices" stripe class="device-table admin-list-table">
         <el-table-column prop="id" label="ID" width="72" />
         <el-table-column prop="name" label="设备名" min-width="140" />
         <el-table-column prop="device_type" label="类型" width="100" />
         <el-table-column prop="mode" label="模式" width="100" />
         <el-table-column label="连接信息" min-width="180">
           <template #default="{ row }">
-            <div class="readiness-cell">
-              <span>{{ getConnectionText(row) }}</span>
-              <span class="meta-line">{{ row.last_seen_at || "未检查" }}</span>
+            <div class="device-table-stack">
+              <span class="device-table-main">{{ getConnectionText(row) }}</span>
+              <span class="device-table-meta">{{ row.last_seen_at || "未检查" }}</span>
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="健康状态" min-width="220">
+        <el-table-column label="健康状态" min-width="240">
           <template #default="{ row }">
-            <div class="readiness-cell">
+            <div class="device-table-stack">
               <el-tag :type="getHealthType(row)">{{ row.status }}</el-tag>
-              <span class="meta-line">{{ getHealthText(row) }}</span>
-              <span v-if="getLastInit(row)?.message" class="meta-line">初始化：{{ getLastInit(row).message }}</span>
+              <span class="device-table-meta">{{ getHealthText(row) }}</span>
+              <span v-if="getLastInit(row)?.message" class="device-table-meta">初始化：{{ getLastInit(row).message }}</span>
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="修复建议" min-width="280">
+        <el-table-column label="修复建议" min-width="320">
           <template #default="{ row }">
-            <div class="suggestion-list">
-              <div v-for="item in getRepairSuggestions(row)" :key="item" class="suggestion-item">{{ item }}</div>
+            <div class="device-table-suggestion-list">
+              <div v-for="item in getRepairSuggestions(row)" :key="item" class="device-table-suggestion">{{ item }}</div>
               <div
                 v-for="detail in getCheckDetails(row)"
                 :key="`${detail.name}-${detail.message}`"
-                class="meta-line"
+                class="device-table-meta"
               >
-                {{ detail.name }}: {{ detail.message }}
+                {{ detail.name }}：{{ detail.message }}
               </div>
             </div>
           </template>
