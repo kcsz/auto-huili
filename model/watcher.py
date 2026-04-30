@@ -3,8 +3,10 @@
 """
 
 import time
-from .config import logger, random_sleep
+from .config import get_logger, random_sleep
 from .elements import ID_ACCEPT_BTN, ID_CONFIRM_BTN
+
+logger = get_logger("watcher")
 
 
 def setup_watchers(d):

@@ -13,6 +13,7 @@
 7. [16-业务模板分类.md](D:/huili/auto-huili-new/docs/16-业务模板分类.md)
 8. [17-SQLite迁移脚本草案.md](D:/huili/auto-huili-new/docs/17-SQLite迁移脚本草案.md)
 9. [18-config_store新访问层设计.md](D:/huili/auto-huili-new/docs/18-config_store新访问层设计.md)
+10. [19-旧版首页功能说明.md](D:/huili/auto-huili-new/docs/19-旧版首页功能说明.md)
 
 按主题查阅：
 
@@ -23,6 +24,7 @@
 - 数据迁移设计：[`17-SQLite迁移脚本草案.md`](D:/huili/auto-huili-new/docs/17-SQLite迁移脚本草案.md)
 - 访问层设计：[`18-config_store新访问层设计.md`](D:/huili/auto-huili-new/docs/18-config_store新访问层设计.md)
 - 代码与接口：[`05-模块说明.md`](D:/huili/auto-huili-new/docs/05-模块说明.md)、[`06-接口与数据.md`](D:/huili/auto-huili-new/docs/06-接口与数据.md)、[`12-代码规范.md`](D:/huili/auto-huili-new/docs/12-代码规范.md)
+- 页面展示：[`19-旧版首页功能说明.md`](D:/huili/auto-huili-new/docs/19-旧版首页功能说明.md)
 - 规划与演进：[`08-产品化重构方案.md`](D:/huili/auto-huili-new/docs/08-产品化重构方案.md)、[`13-API化架构与实施路线.md`](D:/huili/auto-huili-new/docs/13-API化架构与实施路线.md)
 
 如果你的目标是“先把今天的任务跑起来”，优先看：

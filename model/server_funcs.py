@@ -2,7 +2,9 @@
 服务模块 - 后台 Flask 数据服务
 """
 
-from .config import logger
+from .config import get_logger
+
+logger = get_logger("server")
 
 
 def start_server():

@@ -2,17 +2,21 @@
 配置模块 - 环境变量、配置解析、日志设置
 """
 
-import os
-import sys
 import logging
+import os
 import random
-import time
+import sys
 import threading
+import time
+from contextvars import ContextVar
 from datetime import datetime
+from logging.handlers import RotatingFileHandler
 
 from dotenv import load_dotenv
 
 from config_store import fetch_runtime_accounts
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 load_dotenv(override=True)  # override=True 让 .env 覆盖系统环境变量
 
@@ -22,7 +26,7 @@ APP_PACKAGE   = os.getenv("APP_PACKAGE", "com.tdt.pmobile3.phk")
 CODE_API_URL  = os.getenv("CODE_API_URL", "http://127.0.0.1:5000/api/code")
 DATA_API_URL  = os.getenv("DATA_API_URL", "http://127.0.0.1:5002/api/data")
 MUMU_PATH     = os.getenv("MUMU_PATH", "")
-LOG_DIR       = "log"  # 日志与截图存储目录
+LOG_DIR = os.path.join(BASE_DIR, "log")
 
 # ─── 拟人化配置 ───────────────────────────────────────────
 DELAY_RANGE = os.getenv("RANDOM_DELAY_RANGE", "0,2").split(",")
@@ -73,9 +77,116 @@ class ColorFormatter(logging.Formatter):
     }
 
     def format(self, record):
-        log_fmt = self.LEVEL_COLORS.get(record.levelno) + self.FORMAT + self.RESET
-        formatter = logging.Formatter(log_fmt, datefmt="%Y-%m-%d %H:%M:%S")
+        fmt = getattr(self, "_style", None)._fmt if getattr(self, "_style", None) else self.FORMAT
+        log_fmt = self.LEVEL_COLORS.get(record.levelno) + fmt + self.RESET
+        formatter = logging.Formatter(log_fmt, datefmt=self.datefmt or "%Y-%m-%d %H:%M:%S")
         return formatter.format(record)
+
+
+LOG_CONTEXT: ContextVar[dict] = ContextVar("auto_huili_log_context", default={})
+DEFAULT_LOG_FIELDS = {
+    "log_category": "general",
+    "task_id": "-",
+    "account": "-",
+    "device": "-",
+    "step": "-",
+}
+FILE_FORMAT = (
+    "%(asctime)s [%(threadName)s] %(levelname)s [%(log_category)s] %(message)s"
+    " | task=%(task_id)s account=%(account)s device=%(device)s step=%(step)s"
+)
+CONSOLE_FORMAT = "%(asctime)s [%(threadName)s] %(levelname)s [%(log_category)s] %(message)s%(context_suffix)s"
+
+
+class ContextLoggerAdapter(logging.LoggerAdapter):
+    """Merge adapter extras with per-call extras so category/context do not get overwritten."""
+
+    def process(self, msg, kwargs):
+        merged_extra = dict(self.extra or {})
+        if isinstance(kwargs.get("extra"), dict):
+            merged_extra.update(kwargs["extra"])
+        kwargs["extra"] = merged_extra
+        return msg, kwargs
+
+
+class LogContextFilter(logging.Filter):
+    """Populate every record with stable filterable fields."""
+
+    def filter(self, record):
+        context = dict(LOG_CONTEXT.get({}) or {})
+        log_context = getattr(record, "log_context", None)
+        if isinstance(log_context, dict):
+            context.update(log_context)
+
+        for field_name, default_value in DEFAULT_LOG_FIELDS.items():
+            context_value = context.get(field_name)
+            record_value = getattr(record, field_name, None)
+            final_value = record_value if record_value not in (None, "") else context_value
+            if final_value in (None, ""):
+                final_value = default_value
+            setattr(record, field_name, str(final_value))
+
+        context_items = []
+        if record.task_id != "-":
+            context_items.append(f"task={record.task_id}")
+        if record.account != "-":
+            context_items.append(f"account={record.account}")
+        if record.device != "-":
+            context_items.append(f"device={record.device}")
+        if record.step != "-":
+            context_items.append(f"step={record.step}")
+        record.context_suffix = f" | {' '.join(context_items)}" if context_items else ""
+        return True
+
+
+class CategoryFilter(logging.Filter):
+    """Route records into dedicated category log files."""
+
+    def __init__(self, *categories: str):
+        super().__init__()
+        self.categories = {str(item).strip().lower() for item in categories if str(item).strip()}
+
+    def filter(self, record):
+        if not self.categories:
+            return True
+        return str(getattr(record, "log_category", "")).strip().lower() in self.categories
+
+
+def bind_log_context(**kwargs):
+    current = dict(LOG_CONTEXT.get({}) or {})
+    normalized = {key: value for key, value in kwargs.items() if value not in (None, "")}
+    current.update(normalized)
+    return LOG_CONTEXT.set(current)
+
+
+def reset_log_context(token):
+    if token is not None:
+        LOG_CONTEXT.reset(token)
+
+
+def clear_log_context():
+    LOG_CONTEXT.set({})
+
+
+def get_logger(category: str = "general", **extra):
+    payload = {"log_category": category}
+    payload.update({key: value for key, value in extra.items() if value not in (None, "")})
+    return ContextLoggerAdapter(logging.getLogger("auto_huili"), payload)
+
+
+def _build_file_handler(filename: str, level: int, *categories: str):
+    handler = RotatingFileHandler(
+        os.path.join(LOG_DIR, filename),
+        maxBytes=5 * 1024 * 1024,
+        backupCount=5,
+        encoding="utf-8",
+    )
+    handler.setLevel(level)
+    handler.setFormatter(logging.Formatter(FILE_FORMAT, datefmt="%Y-%m-%d %H:%M:%S"))
+    handler.addFilter(LogContextFilter())
+    if categories:
+        handler.addFilter(CategoryFilter(*categories))
+    return handler
 
 
 def setup_logging():
@@ -90,25 +201,28 @@ def setup_logging():
     # 确保目录存在
     os.makedirs(LOG_DIR, exist_ok=True)
 
+    context_filter = LogContextFilter()
+
     # 控制台 Handler (彩色)
     console = logging.StreamHandler(sys.stdout)
     console.setLevel(logging.INFO)
-    console.setFormatter(ColorFormatter())
-
-    # 文件 Handler (纯文本，UTF-8)
-    file_path = os.path.join(LOG_DIR, "run.log")
-    file_handler = logging.FileHandler(file_path, encoding="utf-8")
-    file_handler.setLevel(logging.DEBUG)
-    file_handler.setFormatter(logging.Formatter("%(asctime)s [%(threadName)s] %(levelname)s %(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
+    console.setFormatter(ColorFormatter(CONSOLE_FORMAT, datefmt="%Y-%m-%d %H:%M:%S"))
+    console.addFilter(context_filter)
 
     root.addHandler(console)
-    root.addHandler(file_handler)
+    root.addHandler(_build_file_handler("run.log", logging.DEBUG))
+    root.addHandler(_build_file_handler("task.log", logging.INFO, "task", "worker", "collector"))
+    root.addHandler(_build_file_handler("ipo.log", logging.INFO, "ipo"))
+    root.addHandler(_build_file_handler("server.log", logging.INFO, "server"))
+    root.addHandler(_build_file_handler("device.log", logging.INFO, "device", "login", "position", "watcher", "coupon"))
+    root.addHandler(_build_file_handler("error.log", logging.WARNING))
 
     # 屏蔽第三方库干扰
     logging.getLogger("urllib3").setLevel(logging.WARNING)
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger("config")
 # 全局登录锁：确保并发时，全系统同一时间只有一个设备在执行输入和 2FA 敏感操作
 global_login_lock = threading.Lock()
 

@@ -4,7 +4,9 @@
 
 import time
 import requests
-from .config import CODE_API_URL, logger, random_sleep
+from .config import CODE_API_URL, get_logger, random_sleep
+
+logger = get_logger("device")
 
 
 def wait_for(d, timeout: int = 15, **kwargs) -> bool:

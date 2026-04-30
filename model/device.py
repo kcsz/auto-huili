@@ -12,13 +12,15 @@ from .config import (
     MUMU_PATH,
     USE_HTTP_MODE,
     LOG_DIR,
-    logger,
+    get_logger,
     PKG,
     APK_PATH,
 )
 
 EMU_BOOT_WAIT_SECONDS = float(os.getenv("EMU_BOOT_WAIT_SECONDS", "1.5"))
 EMU_CONNECT_TIMEOUT_SECONDS = int(os.getenv("EMU_CONNECT_TIMEOUT_SECONDS", "20"))
+
+logger = get_logger("device")
 
 
 def connect_emu(emu_index: int, account_names: list = None):

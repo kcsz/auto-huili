@@ -12,7 +12,7 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
-from .config import logger, random_sleep
+from .config import get_logger, random_sleep
 from .elements import (
     ID_NAV_TITLE_ITEM,
     ID_NAV_TRADE_TEXT,
@@ -47,6 +47,8 @@ from .elements import (
     ID_IPo_TAB_NEW,
 )
 from .utils import wait_for, safe_click, xml_get_text
+
+logger = get_logger("position")
 
 
 def _get_bounds_from_xml(xml: str, resource_id: str):

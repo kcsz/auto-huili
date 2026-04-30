@@ -1222,7 +1222,7 @@ def list_task_instances_by_status(status: str, limit: int = 20) -> list[dict]:
         rows = db.execute(
             """
             SELECT id, task_type, account_id, template_id, device_id, status,
-                   priority, context_json, result_json, error_message,
+                   priority, params_json, context_json, result_json, error_message,
                    retry_count, requested_by, created_at, started_at,
                    finished_at, updated_at
             FROM task_instances
@@ -1232,7 +1232,14 @@ def list_task_instances_by_status(status: str, limit: int = 20) -> list[dict]:
             """,
             (status, limit),
         ).fetchall()
-    return [_row_to_dict(row) for row in rows]
+    items = []
+    for row in rows:
+        item = _row_to_dict(row)
+        item["params"] = _parse_json_object(item.get("params_json"))
+        item["context_json"] = _parse_json_object(item.get("context_json"))
+        item["result_json"] = _parse_json_object(item.get("result_json"))
+        items.append(item)
+    return items
 
 
 def mark_task_assigned(task_id: int, device_id: int | None = None) -> dict | None:

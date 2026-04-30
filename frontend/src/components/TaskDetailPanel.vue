@@ -116,6 +116,28 @@ const previewRows = computed(() => {
   });
 });
 
+const subscribeRows = computed(() => {
+  const result = normalizedTaskResult.value as Record<string, unknown>;
+  const rawRows = Array.isArray(result.results) ? result.results : [];
+  return rawRows.map((item) => {
+    const row = item as Record<string, unknown>;
+    const rawResult = Array.isArray(row.result) ? row.result : [];
+    const matchedOrder = (row.matched_order || {}) as Record<string, unknown>;
+    const ok = typeof row.success === "boolean" ? row.success : Boolean(rawResult[7]);
+    return {
+      stockCode: String(row.stock_code || rawResult[1] || "-"),
+      targetQty: String(row.target_qty || "-"),
+      actualQty: String(matchedOrder["数量"] || rawResult[2] || "-"),
+      amount: String(matchedOrder["总额"] || rawResult[4] || "-"),
+      fee: String(matchedOrder["手续费"] || rawResult[5] || "-"),
+      status: String(matchedOrder["状态"] || (ok ? "已确认" : "未确认")),
+      message: String(row.message || rawResult[6] || "-"),
+      ok,
+      confirmedByRecord: Boolean(row.confirmed_by_record),
+    };
+  });
+});
+
 const cancelPreviewRows = computed(() => {
   const result = normalizedTaskResult.value as Record<string, unknown>;
   const preview = (result.preview || {}) as Record<string, unknown>;
@@ -130,6 +152,24 @@ const cancelPreviewRows = computed(() => {
       currentQty: String(row.current_qty || "-"),
       currentAmount: String(row.current_amount || "-"),
       message: String(row.message || "-"),
+    };
+  });
+});
+
+const cancelRows = computed(() => {
+  const result = normalizedTaskResult.value as Record<string, unknown>;
+  const rawRows = Array.isArray(result.result) ? result.result : [];
+  return rawRows.map((item) => {
+    const row = item as Record<string, unknown>;
+    const matchedOrder = (row.matched_order || {}) as Record<string, unknown>;
+    return {
+      stockCode: String(row["代码"] || "-"),
+      status: String(row["状态"] || "-"),
+      rawStatus: String(row["原始状态"] || ""),
+      ok: Boolean(row["成功"]),
+      confirmedByRecord: Boolean(row.confirmed_by_record),
+      noActionNeeded: Boolean(row.no_action_needed),
+      matchedStatus: String(matchedOrder["状态"] || ""),
     };
   });
 });
@@ -217,6 +257,20 @@ const chainCancelAfterRows = computed(() => {
         </div>
       </div>
 
+      <div v-if="task.task_type === 'ipo_subscribe' && subscribeRows.length" class="issue-card task-detail-card" data-severity="info">
+        <div class="stage-title-row">
+          <strong>IPO 申购结果</strong>
+          <el-tag :type="subscribeRows.every((row) => row.ok) ? 'success' : 'warning'">
+            {{ subscribeRows.every((row) => row.ok) ? "已确认" : "有未确认" }}
+          </el-tag>
+        </div>
+        <div v-for="row in subscribeRows" :key="`${row.stockCode}-${row.targetQty}`" class="suggestion-item">
+          <strong>{{ row.stockCode }}</strong>
+          目标 {{ row.targetQty }}，实际 {{ row.actualQty }}，金额 {{ row.amount }}，手续费 {{ row.fee }}，
+          状态 {{ row.status }}。{{ row.confirmedByRecord ? "已通过认购记录复核。" : "未通过认购记录复核。" }}{{ row.message }}
+        </div>
+      </div>
+
       <div v-if="task.task_type === 'ipo_cancel_preview' && cancelPreviewRows.length" class="issue-card task-detail-card" data-severity="info">
         <div class="stage-title-row">
           <strong>撤单预演结果</strong>
@@ -226,6 +280,22 @@ const chainCancelAfterRows = computed(() => {
           <strong>{{ row.stockCode }}</strong>
           当前状态 {{ row.currentStatus }}，数量 {{ row.currentQty }}，金额 {{ row.currentAmount }}，
           {{ row.cancelable ? "可撤单" : "不可撤单" }}。{{ row.message }}
+        </div>
+      </div>
+
+      <div v-if="task.task_type === 'ipo_cancel' && cancelRows.length" class="issue-card task-detail-card" data-severity="info">
+        <div class="stage-title-row">
+          <strong>IPO 撤销结果</strong>
+          <el-tag :type="cancelRows.every((row) => row.ok) ? 'success' : 'warning'">
+            {{ cancelRows.every((row) => row.ok) ? "已确认" : "有未确认" }}
+          </el-tag>
+        </div>
+        <div v-for="row in cancelRows" :key="row.stockCode" class="suggestion-item">
+          <strong>{{ row.stockCode }}</strong>
+          状态 {{ row.status }}。
+          {{ row.noActionNeeded ? "本来没有有效申购，无需执行撤销。" : row.confirmedByRecord ? "已通过撤销记录复核。" : "未通过撤销记录复核。" }}
+          <span v-if="row.matchedStatus">记录状态：{{ row.matchedStatus }}。</span>
+          <span v-if="row.rawStatus">原始返回：{{ row.rawStatus }}。</span>
         </div>
       </div>
 

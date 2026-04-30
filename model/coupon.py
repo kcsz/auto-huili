@@ -6,7 +6,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 
-from .config import logger
+from .config import get_logger
 from .elements import (
     ID_NAV_TITLE_ITEM,
     ID_NAV_MY_TEXT,
@@ -20,6 +20,8 @@ from .elements import (
     ID_BACK_BTN,
 )
 from .utils import safe_click, wait_for
+
+logger = get_logger("coupon")
 
 
 def _current_xml(d) -> str:

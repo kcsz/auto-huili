@@ -3,7 +3,7 @@
 """
 
 import time
-from .config import logger, random_sleep
+from .config import get_logger, random_sleep
 from .elements import (
     ID_USERNAME,
     ID_LOGIN_BTN,
@@ -24,6 +24,8 @@ from .elements import (
     ID_ACCEPT_BTN,
 )
 from .utils import wait_for, safe_click
+
+logger = get_logger("login")
 
 
 def _dismiss_post_login_overlays(d) -> bool:

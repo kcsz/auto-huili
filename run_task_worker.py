@@ -1,8 +1,11 @@
 import os
 import time
 
-from model import logger, setup_logging
+from model import setup_logging
 from model.collector import collect_queued_tasks
+from model.config import get_logger
+
+logger = get_logger("worker")
 
 
 def main():

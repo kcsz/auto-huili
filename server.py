@@ -21,6 +21,7 @@ from datetime import datetime
 
 from flask import Flask, jsonify, request, send_file
 from dotenv import load_dotenv, set_key
+from model.config import get_logger, setup_logging
 
 from config_store import (
     append_task_step,
@@ -64,7 +65,7 @@ from config_store import (
 )
 
 app = Flask(__name__)
-logger = logging.getLogger(__name__)
+logger = get_logger("server")
 
 load_dotenv(override=True)
 
@@ -343,7 +344,7 @@ def _resolve_template_for_account(account_id: int, template_type: str, template_
         if matched:
             return matched
     normalized_type = str(template_type or "").strip()
-    if normalized_type == "coupon_collect":
+    if normalized_type == "coupon_collect" or normalized_type.startswith("ipo_"):
         normalized_type = "collect"
     return next(
         (
@@ -1512,7 +1513,7 @@ def get_account(account):
     if account not in _store:
         load_latest_from_db()
     if account not in _store:
-        return jsonify({"success": False, "error": "account not found"}), 404
+        return jsonify({"success": False, "error": "账户不存在"}), 404
     return jsonify({"success": True, "data": _store[account]})
 
 
@@ -2563,6 +2564,7 @@ def admin_static(filename: str):
 
 
 def start_server():
+    setup_logging()
     init_db()
     load_latest_from_db()
     host = os.environ.get("HOST", "0.0.0.0")
@@ -2571,11 +2573,7 @@ def start_server():
 
 
 if __name__ == "__main__":
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
+    setup_logging()
     logger.info("Data Server")
     logger.info("GET  /                  page")
     logger.info("GET  /admin             admin")

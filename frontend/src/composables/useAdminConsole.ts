@@ -357,7 +357,7 @@ export function useAdminConsole() {
   }
 
   function resolveBatchTemplateType(taskType: string) {
-    return taskType === "coupon_collect" ? "collect" : taskType;
+    return taskType === "coupon_collect" || taskType.startsWith("ipo_") ? "collect" : taskType;
   }
 
   function buildBatchTaskPayload() {

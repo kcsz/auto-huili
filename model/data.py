@@ -3,7 +3,9 @@
 """
 
 import requests
-from .config import DATA_API_URL, logger
+from .config import DATA_API_URL, get_logger
+
+logger = get_logger("server")
 
 
 def save_data(data: dict):

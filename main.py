@@ -12,7 +12,10 @@ Legacy full-account collection is still available, but it must be requested expl
 import argparse
 import os
 
-from model import collect, logger, setup_logging
+from model import collect, setup_logging
+from model.config import get_logger
+
+logger = get_logger("collector")
 
 
 def build_parser() -> argparse.ArgumentParser:

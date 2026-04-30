@@ -5,7 +5,7 @@ IPO 模块 - 新股认购和状态查询（新版 App）
 import re
 import time
 import xml.etree.ElementTree as ET
-from .config import logger, random_sleep
+from .config import get_logger, random_sleep
 from .elements import (
     PKG,
     ID_NAV_MARKET_TEXT,
@@ -53,6 +53,8 @@ from .elements import (
     ID_WITHDRAW_CONFIRM,
 )
 from .utils import wait_for, safe_click, xml_get_text
+
+logger = get_logger("ipo")
 
 
 def _current_xml(d) -> str:
