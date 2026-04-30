@@ -26,6 +26,8 @@ const TASK_STATUS_LABELS: Record<string, string> = {
   active: "活动中",
   warning: "告警",
 };
+const TERMINAL_SUCCESS_STATUSES = new Set(["success", "done"]);
+const CURRENT_RISK_STATUSES = new Set(["queued", "assigned", "running", "saving_result", "active", "warning", "failed", "error", "cancelled"]);
 
 const props = defineProps<{
   accounts: Account[];
@@ -95,7 +97,16 @@ function tagType(status: string) {
   return "info";
 }
 
+function isTerminalSuccessTask(task: TaskItem) {
+  return TERMINAL_SUCCESS_STATUSES.has(task.status);
+}
+
+function isCurrentRiskTask(task: TaskItem) {
+  return CURRENT_RISK_STATUSES.has(task.status) && !isTerminalSuccessTask(task);
+}
+
 function riskLevel(task: TaskItem) {
+  if (isTerminalSuccessTask(task)) return "success";
   return task.diagnostics?.overall_severity || "info";
 }
 
@@ -185,7 +196,13 @@ function executionSegmentLabel(task: TaskItem) {
 }
 
 function diagnosticSummary(task: TaskItem) {
+  if (isTerminalSuccessTask(task)) return "任务已成功，历史诊断仅供追溯。";
   return task.summary?.latest_error || task.error_message || "暂无明显异常";
+}
+
+function issueLabel(task: TaskItem) {
+  if (isTerminalSuccessTask(task)) return "无当前异常";
+  return task.issue?.label || "无";
 }
 
 function firstEvidenceLine(task: TaskItem) {
@@ -223,8 +240,8 @@ const summaryCards = computed(() => ({
   running: props.tasks.filter((item) => ["assigned", "running", "saving_result"].includes(item.status)).length,
   success: props.tasks.filter((item) => ["success", "done"].includes(item.status)).length,
   failed: props.tasks.filter((item) => ["failed", "error", "cancelled"].includes(item.status)).length,
-  danger: props.tasks.filter((item) => riskLevel(item) === "danger").length,
-  warning: props.tasks.filter((item) => riskLevel(item) === "warning").length,
+  danger: props.tasks.filter((item) => isCurrentRiskTask(item) && riskLevel(item) === "danger").length,
+  warning: props.tasks.filter((item) => isCurrentRiskTask(item) && riskLevel(item) === "warning").length,
 }));
 
 const recentBatches = computed(() => props.batches.slice(0, 6));
@@ -245,7 +262,7 @@ const filteredTasks = computed(() => {
     if (riskFilter.value.startsWith("segment:")) {
       return task.summary?.execution_segment_key === riskFilter.value.slice("segment:".length);
     }
-    return riskLevel(task) === riskFilter.value;
+    return isCurrentRiskTask(task) && riskLevel(task) === riskFilter.value;
   });
 
   const sorted = [...items];
@@ -639,7 +656,7 @@ onMounted(loadPreferences);
           </template>
         </el-table-column>
 
-        <el-table-column label="进度" width="130">
+        <el-table-column label="进度" width="130" class-name="task-progress-column">
           <template #default="{ row }">
             <div class="readiness-cell">
               <el-progress :percentage="row.summary?.progress_percent || 0" :stroke-width="8" :show-text="false" />
@@ -648,31 +665,31 @@ onMounted(loadPreferences);
           </template>
         </el-table-column>
 
-        <el-table-column label="异常摘要" min-width="220">
+        <el-table-column label="异常摘要" min-width="240" class-name="task-issue-column">
           <template #default="{ row }">
             <div class="readiness-cell">
-              <span>{{ row.issue?.label || "无" }}</span>
-              <span class="meta-line">{{ diagnosticSummary(row) }}</span>
+              <span>{{ issueLabel(row) }}</span>
+              <span class="meta-line table-clamp-line">{{ diagnosticSummary(row) }}</span>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="证据" min-width="200">
+        <el-table-column label="证据" min-width="260" class-name="task-evidence-column">
           <template #default="{ row }">
             <div class="readiness-cell">
               <el-tag :type="evidenceTagType(row)">{{ evidenceSummary(row) }}</el-tag>
-              <span class="meta-line">{{ firstEvidenceLine(row) }}</span>
+              <span class="meta-line table-clamp-line">{{ firstEvidenceLine(row) }}</span>
             </div>
           </template>
         </el-table-column>
 
         <el-table-column prop="priority" label="优先级" width="90" />
 
-        <el-table-column label="操作" width="420" fixed="right">
+        <el-table-column label="操作" width="360" fixed="right" class-name="task-actions-column">
           <template #default="{ row }">
-            <div class="readiness-cell">
+            <div class="readiness-cell task-actions-cell">
               <span class="meta-line">{{ row.created_at || "-" }}</span>
-              <el-space wrap>
+              <el-space wrap class="task-row-actions">
                 <el-button size="small" :disabled="!canAssign(row)" @click="$emit('assign', row)">指派</el-button>
                 <el-button size="small" @click="$emit('detail', row)">详情</el-button>
                 <el-button size="small" type="warning" :disabled="!canRetry(row)" @click="$emit('retry', row)">重试</el-button>

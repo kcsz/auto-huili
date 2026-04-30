@@ -15,6 +15,18 @@ import { useAdminConsole } from "./composables/useAdminConsole";
 
 const admin = proxyRefs(useAdminConsole());
 type WorkspacePanel = "launcher" | "tasks" | "accounts" | "devices" | "templates";
+type AlertSeverity = "success" | "warning" | "danger" | "info";
+type HomepageAlertItem = {
+  key: string;
+  title: string;
+  detail: string;
+  type: AlertSeverity;
+  tag: string;
+  primaryLabel: string;
+  primaryAction: () => void;
+  secondaryLabel?: string;
+  secondaryAction?: () => void;
+};
 
 const activePanel = ref<WorkspacePanel>("launcher");
 const workspacePanelRef = ref<HTMLElement | null>(null);
@@ -72,6 +84,11 @@ const EXECUTION_SEGMENT_FILTER_MAP: Record<string, string> = {
   完成收口: "segment:finish",
   未知环节: "segment:unknown",
 };
+const HOMEPAGE_ACTIVE_TASK_STATUSES = new Set(["queued", "assigned", "running", "saving_result", "active", "warning"]);
+
+function isHomepageActiveTask(task: (typeof admin.tasks)[number]) {
+  return HOMEPAGE_ACTIVE_TASK_STATUSES.has(task.status);
+}
 
 const quickFlow = [
   "1. 先在环境向导里确认 .env、ADB 和 MuMu 路径。",
@@ -96,19 +113,20 @@ const todayDispatchSummary = computed(() => {
     const timeText = item.finished_at || item.updated_at || item.created_at || "";
     return String(timeText).slice(0, 10) === todayKey;
   });
+  const activeTodayTasks = todayTasks.filter(isHomepageActiveTask);
 
   return {
-    waitingWorker: todayTasks.filter((item) => item.allowed_actions?.assign && item.device_id).length,
-    needDevice: todayTasks.filter((item) => item.allowed_actions?.assign && !item.device_id).length,
-    actionableNow: todayTasks.filter(
+    waitingWorker: activeTodayTasks.filter((item) => item.allowed_actions?.assign && item.device_id).length,
+    needDevice: activeTodayTasks.filter((item) => item.allowed_actions?.assign && !item.device_id).length,
+    actionableNow: activeTodayTasks.filter(
       (item) => item.allowed_actions?.start || item.allowed_actions?.saving_result || item.allowed_actions?.finish_success,
     ).length,
-    manualAttention: todayTasks.filter(
+    manualAttention: activeTodayTasks.filter(
       (item) =>
         (item.allowed_actions?.finish_failed && ["queued", "assigned", "running", "saving_result"].includes(item.status)) ||
         item.diagnostics?.overall_severity === "danger",
     ).length,
-    retryable: todayTasks.filter((item) => item.allowed_actions?.retry).length,
+    retryable: todayTasks.filter((item) => ["failed", "error", "cancelled"].includes(item.status) && item.allowed_actions?.retry).length,
   };
 });
 const homepageDispatchFocus = computed(() => {
@@ -173,25 +191,28 @@ function getTodayDispatchTasks(mode: "waitingWorker" | "needDevice" | "actionabl
   });
 
   if (mode === "waitingWorker") {
-    return todayTasks.filter((item) => item.allowed_actions?.assign && item.device_id);
+    return todayTasks.filter((item) => isHomepageActiveTask(item) && item.allowed_actions?.assign && item.device_id);
   }
   if (mode === "needDevice") {
-    return todayTasks.filter((item) => item.allowed_actions?.assign && !item.device_id);
+    return todayTasks.filter((item) => isHomepageActiveTask(item) && item.allowed_actions?.assign && !item.device_id);
   }
   if (mode === "actionableNow") {
     return todayTasks.filter(
-      (item) => item.allowed_actions?.start || item.allowed_actions?.saving_result || item.allowed_actions?.finish_success,
+      (item) =>
+        isHomepageActiveTask(item) &&
+        (item.allowed_actions?.start || item.allowed_actions?.saving_result || item.allowed_actions?.finish_success),
     );
   }
   if (mode === "manualAttention") {
     return todayTasks.filter(
       (item) =>
+        isHomepageActiveTask(item) &&
         item.allowed_actions?.finish_failed &&
         (["queued", "assigned", "running", "saving_result"].includes(item.status) ||
           item.diagnostics?.overall_severity === "danger"),
     );
   }
-  return todayTasks.filter((item) => item.allowed_actions?.retry);
+  return todayTasks.filter((item) => ["failed", "error", "cancelled"].includes(item.status) && item.allowed_actions?.retry);
 }
 
 const criticalWarnings = computed(() => (admin.preflight?.warnings || []).slice(0, 4));
@@ -389,6 +410,125 @@ const actionBlockers = computed(() => {
   }
 
   return items.slice(0, 4);
+});
+const operationalActionBlockers = computed(() => actionBlockers.value.filter((item) => item.key !== "create-sample-task"));
+const homepageHealthMetrics = computed(() => [
+  { label: "今日任务", value: admin.todayExecutionSummary.totalCount },
+  { label: "今日成功", value: admin.todayExecutionSummary.successCount },
+  { label: "今日失败", value: admin.todayExecutionSummary.failedCount },
+  { label: "空闲设备", value: admin.preflight ? `${admin.preflight.counts.devices_idle}/${admin.preflight.counts.devices_total}` : "-" },
+  { label: "Worker", value: admin.launcherStatus?.worker.running ? "运行中" : "未运行" },
+]);
+const homepageAlertItems = computed<HomepageAlertItem[]>(() => {
+  const items: HomepageAlertItem[] = [];
+
+  for (const item of operationalActionBlockers.value) {
+    const panel = item.panel as WorkspacePanel;
+    items.push({
+      key: `blocker-${item.key}`,
+      title: item.title,
+      detail: item.detail,
+      type: item.type,
+      tag: item.type === "danger" ? "阻塞" : "建议",
+      primaryLabel: item.actionLabel || "打开处理",
+      primaryAction: item.actionKey ? () => runHomepageAction(item.actionKey as string) : () => openPanel(panel),
+      secondaryLabel: item.actionKey ? "打开页面" : undefined,
+      secondaryAction: item.actionKey ? () => openPanel(panel) : undefined,
+    });
+  }
+
+  if (criticalWarnings.value.length && !items.some((item) => item.key === "blocker-launcher-env")) {
+    items.push({
+      key: "preflight-warnings",
+      title: "预检存在警告",
+      detail: criticalWarnings.value.join("；"),
+      type: "warning",
+      tag: "预检",
+      primaryLabel: "去启动台",
+      primaryAction: () => openPanel("launcher"),
+    });
+  }
+
+  if (deviceAlertSummary.value.length) {
+    const deviceNames = deviceAlertSummary.value.map((device) => `${device.name}(${device.status})`).join("、");
+    items.push({
+      key: "device-alerts",
+      title: `异常设备 ${deviceAlertSummary.value.length} 台`,
+      detail: `${deviceNames} 当前不稳定，建议先做运行态恢复，再继续执行任务。`,
+      type: "danger",
+      tag: "设备",
+      primaryLabel: "批量恢复",
+      primaryAction: recoverAllAlertDevices,
+      secondaryLabel: "打开设备页",
+      secondaryAction: () => openPanel("devices"),
+    });
+  }
+
+  if (todayFailedTasks.value.length) {
+    items.push({
+      key: "today-failed-tasks",
+      title: `今日失败任务 ${todayFailedTasks.value.length} 条`,
+      detail: "可先看详情定位账号、环境或设备问题；允许重试的任务可以直接批量重试。",
+      type: "danger",
+      tag: "任务",
+      primaryLabel: "批量重试",
+      primaryAction: retryAllTodayFailedTasks,
+      secondaryLabel: "去任务中心",
+      secondaryAction: () => openPanel("tasks"),
+    });
+  } else if (recentFailureReasons.value.length) {
+    const topReason = recentFailureReasons.value[0];
+    items.push({
+      key: "recent-failure-reasons",
+      title: "最近存在失败原因记录",
+      detail: topReason ? `${topReason.count} 次：${topReason.label}` : "历史失败任务仍可在任务中心继续排查。",
+      type: "warning",
+      tag: "历史",
+      primaryLabel: "看失败任务",
+      primaryAction: () => openPanel("tasks"),
+    });
+  }
+
+  if (homepageDispatchFocus.value.count) {
+    const severity: AlertSeverity = homepageDispatchFocus.value.type === "success" ? "warning" : (homepageDispatchFocus.value.type as AlertSeverity);
+    items.push({
+      key: "dispatch-focus",
+      title: `今天主要堵点：${homepageDispatchFocus.value.label}`,
+      detail: homepageDispatchFocus.value.detail,
+      type: severity,
+      tag: "调度",
+      primaryLabel: "立即处理",
+      primaryAction: runHomepageDispatchFocusAction,
+      secondaryLabel: "打开任务中心",
+      secondaryAction: () => openPanel("tasks"),
+    });
+  }
+
+  if (!todayFailedTasks.value.length && (admin.taskRiskSummary.danger > 0 || admin.taskRiskSummary.warning > 0)) {
+    items.push({
+      key: "task-risk",
+      title: "存在延迟或疑似卡住任务",
+      detail: `疑似卡住 ${admin.taskRiskSummary.danger} 条，延迟 ${admin.taskRiskSummary.warning} 条。`,
+      type: admin.taskRiskSummary.danger > 0 ? "danger" : "warning",
+      tag: "风险",
+      primaryLabel: "排查任务",
+      primaryAction: () => openPanel("tasks"),
+    });
+  }
+
+  return items.slice(0, 6);
+});
+const homepageAlertState = computed(() => {
+  const count = homepageAlertItems.value.length;
+  const hasDanger = homepageAlertItems.value.some((item) => item.type === "danger");
+  return {
+    count,
+    tagType: count ? (hasDanger ? "danger" : "warning") : "success",
+    title: count ? `需要处理 ${count} 项` : "当前无异常",
+    description: count
+      ? "异常提醒区已展开，优先处理红色项；处理完成后这里会自动收起。"
+      : "系统正常：当前没有失败任务、异常设备或明显堵点。",
+  };
 });
 const showSecondaryInsights = computed(
   () =>
@@ -674,7 +814,46 @@ watch(currentTheme, (value) => {
       </div>
     </div>
 
-    <div class="stats-grid">
+    <div class="panel home-alert-panel" :data-state="homepageAlertState.count ? 'alert' : 'healthy'">
+      <div class="home-alert-topline">
+        <div>
+          <div class="eyebrow">异常提醒区</div>
+          <h2>{{ homepageAlertState.title }}</h2>
+          <p>{{ homepageAlertState.description }}</p>
+        </div>
+        <el-tag :type="homepageAlertState.tagType" size="large">
+          {{ homepageAlertState.count ? `${homepageAlertState.count} 项待处理` : "健康" }}
+        </el-tag>
+      </div>
+
+      <div class="home-health-strip">
+        <div v-for="metric in homepageHealthMetrics" :key="metric.label" class="home-health-item">
+          <span>{{ metric.label }}</span>
+          <strong>{{ metric.value }}</strong>
+        </div>
+      </div>
+
+      <div v-if="homepageAlertItems.length" class="home-alert-list">
+        <div v-for="item in homepageAlertItems" :key="item.key" class="home-alert-item" :data-severity="item.type">
+          <div class="home-alert-main">
+            <el-tag :type="item.type">{{ item.tag }}</el-tag>
+            <div>
+              <strong>{{ item.title }}</strong>
+              <p>{{ item.detail }}</p>
+            </div>
+          </div>
+          <div class="home-alert-actions">
+            <el-button size="small" type="primary" @click="item.primaryAction()">{{ item.primaryLabel }}</el-button>
+            <el-button v-if="item.secondaryAction" size="small" plain @click="item.secondaryAction()">
+              {{ item.secondaryLabel }}
+            </el-button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <div v-if="false" class="stats-grid">
       <div class="panel stat-card">
         <div class="stat-label">排队中</div>
         <div class="stat-value">{{ admin.summary.queued }}</div>
@@ -703,7 +882,7 @@ watch(currentTheme, (value) => {
       </div>
     </div>
 
-    <div class="dashboard-grid">
+    <div v-if="false" class="dashboard-grid">
       <div class="panel dashboard-panel">
         <div class="section-head">
           <h2>今日执行结果</h2>
@@ -843,7 +1022,7 @@ watch(currentTheme, (value) => {
 
     </div>
 
-    <div v-if="showSecondaryInsights" class="dashboard-grid dashboard-grid-secondary">
+    <div v-if="false && showSecondaryInsights" class="dashboard-grid dashboard-grid-secondary">
       <div v-if="actionBlockers.length" class="panel dashboard-panel">
         <div class="section-head">
           <h2>可一键处理的阻塞项</h2>
@@ -1000,7 +1179,7 @@ watch(currentTheme, (value) => {
       </div>
     </div>
 
-    <div v-else class="panel dashboard-panel">
+    <div v-if="false" class="panel dashboard-panel">
       <div class="section-head">
         <h2>当前状态很平稳</h2>
         <el-tag type="success">无需排障</el-tag>

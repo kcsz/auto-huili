@@ -225,11 +225,11 @@ export function useAdminConsole() {
   );
   const taskRiskSummary = computed(() => {
     const items = tasks.value;
-    const activeStatuses = new Set(["assigned", "running", "saving_result"]);
+    const activeStatuses = new Set(["queued", "assigned", "running", "saving_result", "active", "warning"]);
     const runningItems = items.filter((item) => activeStatuses.has(item.status));
     return {
-      danger: items.filter((item) => item.diagnostics?.overall_severity === "danger").length,
-      warning: items.filter((item) => item.diagnostics?.overall_severity === "warning").length,
+      danger: runningItems.filter((item) => item.diagnostics?.overall_severity === "danger").length,
+      warning: runningItems.filter((item) => item.diagnostics?.overall_severity === "warning").length,
       runningDanger: runningItems.filter((item) => item.diagnostics?.overall_severity === "danger").length,
       runningWarning: runningItems.filter((item) => item.diagnostics?.overall_severity === "warning").length,
     };
